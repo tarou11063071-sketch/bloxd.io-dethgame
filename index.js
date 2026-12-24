@@ -78,7 +78,9 @@ const CFG = {
     mission: at(4.5, 2, 10.5),
     bet: at(0.5, 27, 55.5),
   },
-  rankBoards: { wins: at(-4.5, 6, -10.5), coins: at(5.5, 6, -10.5) },
+  // ランキング壁。座標は一番上の行の中央で、そこから 1 行ずつ下に並ぶ。
+  // titleSize / rowSize = 文字の大きさ, rows = 表示する順位の数, lineGap = 行の間隔 (ブロック)
+  rankBoards: { wins: at(-4, 7, -10.5), coins: at(5, 7, -10.5), titleSize: 120, rowSize: 90, rows: 5, lineGap: 1 },
 
   // ---- 観戦ロビー (15 x 15 / ステージの真上) ----
   spectatorLobbyPos: at(0.5, 26, 60.5),
@@ -109,11 +111,11 @@ const CFG = {
   specPvpProtectMs: 2000,          // 復活直後の無敵時間
 
   // ---- ゲームの部屋 ----
-  // 部屋はワールド内に先に作っておき、ここに書いた足元の座標へテレポートする。
-  // ラウンドごとに自動で作るのは「迷路の壁」と「ノックアウトの床」だけ。
+  // 抽選で選ばれたゲームの部屋だけを、ここに書いた座標へその場で自動生成する (2 回目からは建てた部屋を使い回す)。
+  // 自分で作った部屋がある場合は、上書きせずにそのまま使う。迷路の壁とノックアウトの床は毎回作り直す。
   // コメントの実座標は ORIGIN = [0, 100, 0] の時の値。足元が y 100 なら、床のブロックは y 99。
-  // 部屋がまだ無い時は !buildrooms で同じ座標に仮の部屋を建てられる。!rooms で建築状況を確認できる。
-  // 床が無い部屋のゲームは、安全のため抽選から外れる。
+  // !buildrooms で全部屋を先に建てておくこともできる。!rooms で建築状況を確認できる。
+  // 自作の部屋で開始地点などの床が足りない時は、安全のためそのゲームを抽選から外す。
   arenas: {
     // [bomb] 爆弾ゲーム : 障害物のある広い部屋
     //   目安 31 x 31、実座標 x -15〜15 / z 95〜125 / 床 y 99
@@ -1165,13 +1167,13 @@ function startLobbyBuild(pid) {
     sayAll("[BUILD] ロビー・観戦エリアの建築が完了しました！", COL.gold)
     resetNpcs()
     RANK.dirty = true
-    if (job.pid) say(job.pid, "[BUILD] ゲームの部屋がまだ無い場合は !buildrooms で仮の部屋を建てられます", COL.gray)
+    if (job.pid) say(job.pid, "[BUILD] ゲームの部屋は、抽選で選ばれた時に自動で建ちます", COL.gray)
   })
   return true
 }
 
-// 管理者コマンド !buildrooms の本体。まだ何も無い部屋だけに、CFG.arenas の座標どおりの仮の部屋を建てる。
-// !buildrooms <部屋のキー> と指定した時だけ、既にある部屋も仮の部屋で上書きする。
+// 管理者コマンド !buildrooms の本体。まだ無い部屋をすべて先に建てておく。
+// !buildrooms <部屋のキー> と指定した時だけ、自作の部屋も上書きして建て直す。
 function startRoomBuild(pid, only) {
   if (buildBusy(pid)) return false
   if (M.phase !== "LOBBY") {
@@ -1186,27 +1188,64 @@ function startRoomBuild(pid, only) {
   sayAll("[BUILD] ゲームの部屋の建築を開始しました", COL.gold)
   runBuildJob(pid, keys.map((k) => ({
     key: "room:" + k, label: CFG.arenas[k].name + "の部屋", regions: ROOM_TEMPLATES[k](CFG.arenas[k]),
-    precheck: only ? null : emptyRoomCheck(k),
+    precheck: roomCheck(k, !!only),
   })), () => {
-    for (const k in CFG.arenas) refreshRoom(k)
+    for (const k of keys) roomBuilt(k)
     sayAll("[BUILD] ゲームの部屋の建築が完了しました！", COL.gold)
   })
   return true
 }
 
-// 足場の確認地点がすべて空の時だけ建てる。1 か所でもブロックがあれば、作成済みの部屋とみなして触らない。
-function emptyRoomCheck(key) {
+// 抽選で選ばれたゲームの部屋を 1 つだけ建てる。もう完成している部屋なら何もしない。
+function generateRoom(key) {
+  if (!ROOM_TEMPLATES[key] || isBuilding("room:" + key)) return
+  if (refreshRoom(key) === true && roomFlag(key) !== "building") return
+  enqueueBuild("room:" + key, ROOM_TEMPLATES[key](CFG.arenas[key]), {
+    label: CFG.arenas[key].name + "の部屋", priority: 95, precheck: roomCheck(key, false), onDone: () => roomBuilt(key),
+  })
+}
+
+// 自動生成した部屋の記録。"building" 建築中 / "done" 完成。記録の無い部屋は自作とみなす。
+const ROOM_KEY = "dg_rooms_v1"
+let ROOM_FLAGS = null
+
+function roomFlags() {
+  if (!ROOM_FLAGS) {
+    ROOM_FLAGS = guard("roomFlags", () => JSON.parse(String(callOr("{}", "getLobbyDbValue", ROOM_KEY))), null) || {}
+  }
+  return ROOM_FLAGS
+}
+
+const roomFlag = (key) => roomFlags()[key] || ""
+
+function setRoomFlag(key, value) {
+  roomFlags()[key] = value
+  call("setLobbyDbValue", ROOM_KEY, JSON.stringify(ROOM_FLAGS))
+}
+
+function roomBuilt(key) {
+  if (roomFlag(key) === "building") setRoomFlag(key, "done")
+  refreshRoom(key)
+}
+
+// 建ててよいかを建築の直前に確かめる。何も無い場所と、自動生成した部屋の作りかけや破損だけを建てる。
+function roomCheck(key, force) {
   const spots = roomSpots(key)
   let i = 0
+  let found = 0
   return (g) => {
-    for (; i < spots.length; i++) {
+    for (; !force && i < spots.length; i++) {
       const b = floorBlock(spots[i])
       if (b === "Unloaded") {
         g.waitAt = floor3(spots[i])
         return "wait"
       }
-      if (b !== "Air") return "skip"
+      if (b !== "Air") found++
     }
+    const flag = roomFlag(key)
+    const broken = flag === "building" || (flag === "done" && found < spots.length)
+    if (!force && found > 0 && !broken) return "skip"
+    setRoomFlag(key, "building")
     return "go"
   }
 }
@@ -1454,21 +1493,19 @@ function floorBlock(pos) {
   return callOr("Unloaded", "getBlock", Math.floor(pos[0]), Math.floor(pos[1] - 0.1), Math.floor(pos[2]))
 }
 
-const ROOMS = {}   // 部屋のキー -> { state: true 建築済み / false 床が無い / null 未確認, missing: [床が無い地点] }
+const ROOMS = {}   // 部屋のキー -> { state: true 建築済み / false 床が無い / null 未確認, missing: [床が無い地点], found: 床がある地点の数, known: 地点ごとの結果 }
 
+// 部屋は広く、全地点が同時に読み込まれるとは限らないので、地点ごとに最後の確認結果 (known) を覚えておく
 function refreshRoom(key) {
-  const r = ROOMS[key] || (ROOMS[key] = { state: null, missing: [] })
-  let unknown = false
-  const missing = []
-  for (const p of roomSpots(key)) {
+  const spots = roomSpots(key)
+  const r = ROOMS[key] || (ROOMS[key] = { state: null, missing: [], found: 0, known: spots.map(() => null) })
+  spots.forEach((p, i) => {
     const b = floorBlock(p)
-    if (b === "Unloaded") unknown = true
-    else if (b === "Air") missing.push(p)
-  }
-  if (missing.length || !unknown) {
-    r.state = !missing.length
-    r.missing = missing
-  }
+    if (b !== "Unloaded") r.known[i] = b !== "Air"
+  })
+  r.found = r.known.filter((k) => k === true).length
+  r.missing = spots.filter((p, i) => r.known[i] === false)
+  r.state = r.missing.length ? false : r.found === spots.length ? true : null
   return r.state
 }
 
@@ -1480,7 +1517,9 @@ function checkRooms() {
   }
 }
 
-const roomUsable = (game) => !game.arena || !ROOMS[game.arena] || ROOMS[game.arena].state !== false
+// 床が無くても、自動生成できる部屋なら抽選に入れる
+const canGenerate = (key) => !!ROOM_TEMPLATES[key] && (!ROOMS[key].found || roomFlag(key) !== "")
+const roomUsable = (game) => !game.arena || !ROOMS[game.arena] || ROOMS[game.arena].state !== false || canGenerate(game.arena)
 
 function listRooms(pid) {
   checkRooms()
@@ -1489,12 +1528,13 @@ function listRooms(pid) {
     const r = ROOMS[key]
     const pos = a.corner || a.start || a.center
     const text = a.auto ? "床は自動生成" : r.state === null ? "未確認 (近くへ行くと確認できます)" : r.state ? "建築済み"
+      : canGenerate(key) ? "未建築 (選ばれた時に自動生成)"
       : "床が無い地点: " + r.missing.map((p) => "(" + p.join(", ") + ")").join(" ")
-    say(pid, "[" + key + "] " + a.name + "  " + pos.join(", ") + "  " + text, r.state === false ? COL.red : COL.white)
+    say(pid, "[" + key + "] " + a.name + "  " + pos.join(", ") + "  " + text, r.state === false && !canGenerate(key) ? COL.red : COL.white)
   }
 }
 
-// ---- 仮の部屋 (!buildrooms)  CFG.arenas の座標に合わせて建てる ----
+// ---- 部屋の設計図  CFG.arenas の座標に合わせて建てる ----
 // 壁に囲まれた四角い部屋。inner(ax, az, dy) は床より上の障害物で、ax / az は中心からの距離。
 function walledRoom(a, inner) {
   const c = floor3(a.center)
@@ -1517,7 +1557,7 @@ function walledRoom(a, inner) {
   })]
 }
 
-// 横型アスレの仮の足場。スタートからの [x, y, z, 半径]
+// 横型アスレの足場。スタートからの [x, y, z, 半径]
 const RACE_STEPS = [
   [6, 0, 0, 1], [11, 1, 2, 1], [16, 1, -1, 1],
   [27, 2, 1, 0], [30, 2, -1, 0], [34, 2, 1, 1], [39, 1, 3, 1],
@@ -1589,6 +1629,15 @@ const NPCS = [
   { id: "bet", name: "優勝予想ベットNPC", pos: CFG.npc.bet, yaw: YAW.plusZ, skin: "wizard", prompt: "優勝者を予想する", open: "bet" },
 ]
 
+// ランキング壁は 1 行ごとに見えない点を置き、その名札として大きな文字を出す (0 行目は見出し)
+function rankLines(board, pos) {
+  const list = []
+  for (let i = 0; i <= CFG.rankBoards.rows; i++) {
+    list.push({ id: "s_rank_" + board + i, board, pos: add3(pos, 0, -i * CFG.rankBoards.lineGap, 0), color: [10, 10, 12] })
+  }
+  return list
+}
+
 // 浮かぶ看板。小さな箱の名札として文字を出す。
 const SIGNS = [
   { id: "s_parkour", text: "脱落者アスレへ", pos: add3(CFG.pads.deckToParkour, 0, 2.6, 0), color: [80, 220, 80] },
@@ -1598,8 +1647,8 @@ const SIGNS = [
   ...CHECKPOINTS.map((p, i) => (
     { id: "s_cp" + i, text: "チェックポイント " + (i + 1) + "/" + CHECKPOINTS.length, pos: add3(p, 0, 2.8, 0), color: [80, 220, 200] })),
   { id: "s_goal", text: "ゴール  +" + CFG.specGoalReward + " Coins", pos: add3(CFG.specParkourGoal, 0, 3.2, 0), color: [255, 204, 51] },
-  { id: "s_rank_w", board: "w", pos: CFG.rankBoards.wins, color: [255, 204, 51] },
-  { id: "s_rank_c", board: "c", pos: CFG.rankBoards.coins, color: [255, 204, 51] },
+  ...rankLines("w", CFG.rankBoards.wins),
+  ...rankLines("c", CFG.rankBoards.coins),
 ]
 
 const ENT = {}   // 定義 id -> エンティティ id
@@ -1610,9 +1659,9 @@ function supportReady(pos) {
   return b !== undefined && b !== "Unloaded" && b !== "Air"
 }
 
-function sweepOld(pos) {
+function sweepOld(pos, r, up) {
   // コードを保存し直した時に残った古い NPC を消す
-  const ids = callOr([], "getEntitiesInRect", add3(pos, -0.6, -0.6, -0.6), add3(pos, 0.6, 1.2, 0.6))
+  const ids = callOr([], "getEntitiesInRect", add3(pos, -r, -r, -r), add3(pos, r, up, r))
   for (const eid of ids) {
     if (!P[eid] && call("getEntityType", eid) !== "Player") call("deleteMeshEntity", eid)
   }
@@ -1622,7 +1671,7 @@ function ensureNpcs() {
   if (BUILDER.job) return
   for (const n of NPCS) {
     if (entityAlive(n.id) || !supportReady(n.pos)) continue
-    sweepOld(n.pos)
+    sweepOld(n.pos, 0.6, 1.2)
     const eid = call("attemptCreateMeshEntity", "Person", { size: 1, pose: "standing", textures: { head: n.skin } }, n.name)
     if (!eid) continue
     ENT[n.id] = eid
@@ -1637,10 +1686,11 @@ function ensureNpcs() {
     const ready = s.board ? READY.lobby : READY.deck
     const c = floor3(s.pos)
     if (entityAlive(s.id) || !ready || call("getBlock", c[0], c[1], c[2]) === "Unloaded") continue
-    sweepOld(s.pos)
+    sweepOld(s.pos, 0.3, 0.3)   // すぐ上下の行を消さない範囲
     const rgb = s.color
+    const size = s.board ? 0.02 : 0.22
     const eid = call("attemptCreateMeshEntity", "Box", {
-      width: 0.22, height: 0.22, depth: 0.22, diffuseColor: rgb, emissiveColor: rgb, autoRotate: !s.board, hideDist: 48,
+      width: size, height: size, depth: size, diffuseColor: rgb, emissiveColor: rgb, autoRotate: !s.board, hideDist: 48,
     }, s.text || "")
     if (!eid) continue
     ENT[s.id] = eid
@@ -1666,19 +1716,34 @@ function resetNpcs() {
   ensureNpcs()
 }
 
+const rankTitle = (board) => (board === "w" ? "優勝回数ランキング" : "所持コインランキング")
+const rankUnit = (board) => (board === "w" ? " 回" : " Coins")
+
 function refreshRankBoards() {
-  const show = (id, title, list, unit) => {
-    if (!ENT[id]) return
-    const content = [txt(title + "\n", COL.gold, 22, true)]
-    if (!list.length) content.push(txt("記録なし", COL.gray, 16))
-    list.slice(0, 10).forEach((r, i) => {
-      content.push(txt((i + 1) + "位  " + r[1] + "  " + r[2] + unit + "\n", i === 0 ? COL.gold : i < 3 ? COL.red : COL.white, 16, i < 3))
-    })
-    call("setTargetedPlayerSettingForEveryone", ENT[id], "multilineTextBox",
-      { content, backgroundColor: "rgba(10, 0, 0, 0.75)", visibleThroughWalls: false }, true)
+  const c = CFG.rankBoards
+  for (const board of ["w", "c"]) {
+    const list = RANK[board]
+    for (let i = 0; i <= c.rows; i++) {
+      const eid = ENT["s_rank_" + board + i]
+      if (!eid) continue
+      const r = list[i - 1]
+      let line = null
+      if (i === 0) line = txt(rankTitle(board), COL.gold, c.titleSize, true)
+      else if (r) line = txt(i + "位  " + Array.from(r[1]).slice(0, 12).join("") + "  " + r[2] + rankUnit(board), i === 1 ? COL.gold : COL.white, c.rowSize, true)
+      else if (i === 1) line = txt("記録なし", COL.gray, c.rowSize, true)
+      call("setTargetedPlayerSettingForEveryone", eid, "nameTagInfo",
+        line ? { content: [line], backgroundColor: "rgba(0, 0, 0, 0)", minLighting: 1 } : null, true)
+    }
   }
-  show("s_rank_w", "優勝回数ランキング", RANK.w, " 回")
-  show("s_rank_c", "所持コインランキング", RANK.c, " Coins")
+}
+
+// ボタンまたは !rank で、上位 10 人をチャットに出す
+function sayRanking(pid) {
+  for (const board of ["w", "c"]) {
+    say(pid, "[" + rankTitle(board) + "]", COL.gold)
+    if (!RANK[board].length) say(pid, "記録なし", COL.gray)
+    RANK[board].forEach((r, i) => say(pid, (i + 1) + "位  " + r[1] + "  " + r[2] + rankUnit(board), i < 3 ? COL.gold : COL.white))
+  }
 }
 
 
@@ -1780,6 +1845,7 @@ function refreshButtons(pid) {
   const list = []
   if (st.mode !== "alive") {
     list.push({ id: "dg_shop", icon: "store", keycode: "KeyJ", description: st.mode === "lobby" ? "ショップ" : "ショップ / ベット" })
+    list.push({ id: "dg_rank", icon: "trophy", keycode: "KeyL", description: "ランキング" })
     if (st.mode === "spectator" && st.zone !== "deck") {
       list.push({ id: "dg_deck", icon: "eye", keycode: "KeyK", description: "観戦デッキへ戻る" })
     }
@@ -2076,6 +2142,8 @@ function chooseNext() {
     names: pool.map((c) => c.game.name),
   }
   M.waitSince = 0
+  M.waitPos = null
+  generateRoom(picked.game.arena)
   runHook(picked.game, "prepare", CFG.arenas[picked.game.arena])
 }
 
@@ -2235,19 +2303,26 @@ function stageReady(now) {
   const a = CFG.arenas[key]
   if (!a) return true
   const room = refreshRoom(key)
-  if (room === false) {
+  const job = BUILDER.groups.find((g) => g.key === "room:" + key || g.key === "stage:" + key)
+  if (room === false && !job) {
+    M.broken[M.next.game.id] = true
     reroll("「" + M.next.game.name + "」の部屋に床が無いため、抽選をやり直します")
     return false
   }
-  if (room === true && !isBuilding("stage:" + key)) return true
+  if (room === true && !job) return true
   if (!M.waitSince) M.waitSince = now
   if (now - M.waitSince > CFG.stageWaitSec * 1000) {
     M.broken[M.next.game.id] = true
     reroll("「" + M.next.game.name + "」の部屋を準備できなかったため、抽選をやり直します")
     return false
   }
-  const missing = roomSpots(key).find((p) => floorBlock(p) === "Unloaded")   // まだ確認できていない地点へ寄せる
-  const pos = missing || roomSpots(key)[0] || a.center
+  // 建築が止まっている場所、または未確認の地点へ寄せる。どちらも無い間はその場で待つ
+  const wait = job && job.blockedAt && (job.waitAt || job.pos)
+  const spots = roomSpots(key)
+  const unknown = spots.find((p, i) => ROOMS[key].known[i] === null)
+  if (wait) M.waitPos = [wait[0] + 0.5, wait[1] + 6, wait[2] + 0.5]
+  else if (!M.waitPos || !job) M.waitPos = unknown || spots[0] || a.center
+  const pos = M.waitPos
   for (const pid of M.alive) {
     teleport(pid, pos)
     center(pid, "", "部屋を準備しています", 600)
@@ -2641,7 +2716,7 @@ function updateHud(pid) {
   if (M.phase === "LOBBY") {
     const n = Object.keys(P).length
     if (READY.lobby === false) L.push(txt("ロビー未建築 (管理者: !buildlobby)\n", COL.gray, 13))
-    else if (!gamePool("FINAL", 2).length) L.push(txt("最終戦の部屋が未建築 (管理者: !buildrooms)\n", COL.gray, 13))
+    else if (!gamePool("FINAL", 2).length) L.push(txt("最終戦の部屋の床が足りません (管理者: !rooms)\n", COL.gray, 13))
     else L.push(txt("参加者 " + n + " / " + CFG.minPlayers + "人以上で開始\n", COL.white, 14))
     if (M.countdownEnd) L.push(txt("開始まで " + Math.max(0, Math.ceil((M.countdownEnd - nowMs()) / 1000)) + " 秒\n", COL.gold, 14, true))
   } else {
@@ -3174,7 +3249,7 @@ function dashPaint(a, layout, blockOf) {
   })
 }
 
-// ゲームの無い時の床。仮の部屋と、終了後の修復に使う。
+// ゲームの無い時の床。部屋の生成と、終了後の修復に使う。
 function dashFloor(a) {
   const b = dashBounds(a)
   return [box([b.x0, b.y, b.z0], [b.x0 + b.size - 1, b.y, b.z0 + b.size - 1], (x, y, z) => {
@@ -3454,6 +3529,7 @@ onPlayerPressedButton = (pid, buttonId) => {
     if (!st || st.mode === "alive") return
     if (buttonId === "dg_shop") call("openShop", pid, false, st.mode === "lobby" ? "titles" : "bet")
     else if (buttonId === "dg_deck") goDeck(pid)
+    else if (buttonId === "dg_rank") sayRanking(pid)
   })
 }
 
@@ -3483,7 +3559,7 @@ const COMMANDS = {
   "!start": (pid) => {
     if (M.phase !== "LOBBY") return say(pid, "すでに試合中です", COL.gray)
     if (READY.lobby !== true || BUILDER.job) return say(pid, "先に !buildlobby で建築を完了してください", COL.gray)
-    if (!gamePool("FINAL", 2).length) return say(pid, "最終戦の部屋に床がありません。!buildrooms を実行してください", COL.gray)
+    if (!gamePool("FINAL", 2).length) return say(pid, "最終戦の部屋の床が足りません。!rooms で確認するか、!buildrooms finalPvp で建て直してください", COL.gray)
     if (Object.keys(P).length < 2) return say(pid, "開始には 2 人以上必要です", COL.gray)
     startMatch()
   },
@@ -3500,6 +3576,10 @@ const COMMANDS = {
 onPlayerChat = (pid, message) => guard("chat", () => {
   const st = P[pid]
   const [word, arg] = String(message || "").trim().toLowerCase().split(/\s+/)
+  if (word === "!rank" && st) {
+    sayRanking(pid)
+    return false
+  }
   if (word === "!myid" && st) {
     say(pid, "あなたの ID: " + st.dbId, COL.gray)
     return false

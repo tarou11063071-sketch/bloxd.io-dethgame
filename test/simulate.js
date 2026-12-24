@@ -328,7 +328,7 @@ function builtWorld() {
   return s
 }
 const LOBBY_ONLY = builtWorld()      // ロビーと観戦エリアだけ
-const BASE = builtWorld()            // 仮の部屋も建てた状態
+const BASE = builtWorld()            // ゲームの部屋も建てた状態
 BASE.say("owner", "!buildrooms")
 BASE.until(() => BASE.chat.some((c) => c[1] === "[BUILD] ゲームの部屋の建築が完了しました！"), 60, "部屋の建築")
 BASE.step(40)
@@ -621,7 +621,7 @@ test("ベット: 倍率、制限、的中の配当、返金", () => {
     assert.ok(s.buy("late", "join", "deck"))
     assert.strictEqual(s.ev('P.late.mode'), "spectator")
     assert.ok(Math.abs(s.players.late.pos[1] - 126) < 0.01)
-    assert.strictEqual(s.buy("p1", "bet", "bet50", s.shop.bet.bet50.userInput.dropdownOptions[0]), false, "生存者は賭けられない")
+    assert.strictEqual(s.buy(s.ev("M.alive[0]"), "bet", "bet50", s.shop.bet.bet50.userInput.dropdownOptions[0]), false, "生存者は賭けられない")
     const targets = s.shop.bet.bet50.userInput.dropdownOptions
     assert.strictEqual(targets.length, s.ev("M.alive.length"))
     s.ev("P.late.save.c = 1000; syncShop('late')")
@@ -734,8 +734,7 @@ test("ショップ、称号、コスメ、保存と再参加", () => {
   assert.strictEqual(s2.ev("P.p1.save.c"), coins)
   assert.strictEqual(s2.players.p1.set.nameTagInfo.content[0].str, "[挑戦者] ")
   assert.strictEqual(s2.players.p1.opt.speedMultiplier, 1.2)
-  const board = Object.values(s2.ents).find((e) => e.set.multilineTextBox && /コイン/.test(e.set.multilineTextBox.content[0].str))
-  assert.ok(/p1/.test(board.set.multilineTextBox.content[1].str))
+  assert.ok(/p1/.test(s2.ents[s2.ev("ENT").s_rank_c1].set.nameTagInfo.content[0].str))
   assert.deepStrictEqual([...s.errors(), ...s2.errors()], [])
 })
 
@@ -770,7 +769,7 @@ test("NPC 3 体と看板が配置され、話しかけるとショップが開�
   s.step(60)
   const npc = Object.keys(s.ents).filter((e) => s.ents[e].type === "Person")
   assert.strictEqual(npc.length, 3)
-  assert.strictEqual(Object.keys(s.ents).length, 13)
+  assert.strictEqual(Object.keys(s.ents).length, 23)
   const bet = npc.find((e) => /ベット/.test(s.ents[e].name))
   s.ctx.onPlayerAltAction("p1", undefined, undefined, undefined, "Air", bet)
   assert.strictEqual(s.players.p1.shopOpen, "bet")
@@ -1212,22 +1211,81 @@ test("PvPサバイバル: 装備、5 秒の無敵、キル報酬とミッショ�
 })
 
 // ---- 部屋 ----
-test("部屋が未建築なら抽選から外れ、最終戦の部屋が無ければ始まらない", () => {
+test("部屋は選ばれたゲームの分だけ、その場で自動生成される", () => {
+  const ids = { bomb: "bomb_tag", parkourRace: "parkour_race", maze: "auto_maze", pvp: "pvp_survival", colorDash: "color_dash" }
+  for (const alwaysLoaded of [true, false]) for (const key in ids) {
+    const s = noRooms({ alwaysLoaded })
+    s.ev("M").forced = ids[key]
+    fill(s, 6)
+    s.until(() => s.ev("M.phase") === "PLAY", 90)
+    const c = s.ev("M.ctx")
+    assert.strictEqual(c.game.id, ids[key])
+    assert.strictEqual(s.ev("roomFlag")(key), "done")
+    const T = s.ev("ROOM_TEMPLATES")
+    const A = s.ev("CFG").arenas
+    if (key !== "colorDash") for (const r of T[key](A[key])) for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) {
+      assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key + " の設計図と違う")
+    }
+    for (const k in T) if (k !== key) assert.strictEqual(s.ev("floorBlock")(s.ev("roomSpots")(k)[0]).replace("Unloaded", "Air"), "Air", k + " まで建っている")
+    s.step(20)
+    assert.strictEqual(s.ev("M.phase"), "PLAY")
+    assert.deepStrictEqual([...s.errors()], [])
+  }
+})
+
+test("自動生成だけで 1 周でき、作りかけや壊れた部屋は次に直る", () => {
+  for (let i = 0; i < 12; i++) {
+    const s = noRooms({ alwaysLoaded: i % 2 === 0, bots: bots(0.8) })
+    fill(s, 4 + i)
+    s.until(() => s.ev("M.phase") === "WIN", 1500)
+    s.until(() => s.ev("M.phase") === "LOBBY", 20)
+    assert.deepStrictEqual([i, ...new Set(s.chat.map((c) => c[1]).filter((t) => /抽選をやり直します/.test(t)))], [i])
+    assert.strictEqual(s.ev("roomFlag('finalPvp')"), "done")
+    assert.deepStrictEqual([...s.errors()], [])
+  }
+  const lobbyDb = { dg_rooms_v1: JSON.stringify({ bomb: "building", pvp: "done" }) }
+  const s = fresh({ lobbyDb })
+  const A = s.ev("CFG").arenas
+  s.world.delete(s.key(A.bomb.center[0] + 15, 102, A.bomb.center[2]))         // 作りかけの壁
+  s.world.delete(s.key(A.pvp.spawns[0][0], 99, A.pvp.spawns[0][2]))            // 壊れた床
+  s.ev("generateRoom('bomb'); generateRoom('pvp')")
+  s.step(80)
+  for (const [k, v] of BASE.world) assert.strictEqual(s.world.get(k), v, k)
+})
+
+test("自作の部屋: そろっていれば触らず使い、床が足りなければ抽選から外す", () => {
   const s = noRooms()
-  s.join("owner", { dbId: "db_owner" })
-  fill(s, 5)
-  s.step(20 * 40)
-  assert.strictEqual(s.ev("M.phase"), "LOBBY")
-  s.say("owner", "!start")
-  assert.ok(s.chat.some((c) => c[0] === "owner" && /!buildrooms/.test(c[1])))
+  const A = s.ev("CFG").arenas
+  for (const p of A.bomb.spawns) for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) s.world.set(s.key(p[0] + x, 99, p[2] + z), "Dirt")
+  s.world.set(s.key(A.pvp.spawns[2][0], 99, A.pvp.spawns[2][2]), "Dirt")
+  startGame(s, "bomb_tag", 6)
+  assert.strictEqual(s.block(A.bomb.center[0], 99, A.bomb.center[2]), "Air", "自作の部屋を上書きした")
+  const ids = [...s.ev("gamePool('A', 6).map((c) => c.game.id)")]
+  assert.ok(ids.includes("bomb_tag") && !ids.includes("pvp_survival"), ids.join())
+})
+
+test("ランキング壁: 1 行ずつ大きな名札で壁の枠内に並び、!rank とボタンでも見られる", () => {
+  const s = fresh()
+  fill(s, 3)
+  s.ev("addCoins('p1', 5000, ''); addCoins('p2', 300, ''); P.p3.save.w = 2; P.p3.dirty = true")
+  s.step(300)
+  const row = (b, i) => s.ents[s.ev("ENT")["s_rank_" + b + i]]
+  const text = (b, i) => row(b, i).set.nameTagInfo && row(b, i).set.nameTagInfo.content[0]
+  assert.strictEqual(text("c", 0).str, "所持コインランキング")
+  assert.strictEqual(text("c", 1).str, "1位  p1  5100 Coins")
+  assert.strictEqual(text("c", 2).str, "2位  p2  400 Coins")
+  assert.strictEqual(text("w", 1).str, "1位  p3  2 回")
+  assert.strictEqual(text("w", 2), null)
+  assert.ok(parseInt(text("c", 1).style.fontSize) >= 80)
+  for (const b of ["w", "c"]) for (let i = 0; i <= 5; i++) {
+    const [x, y, z] = row(b, i).pos
+    assert.strictEqual(s.block(x, y, z), "Air")
+    assert.strictEqual(s.block(x, y, -11.5), "Black Concrete", "枠からはみ出している")
+  }
   s.chat.length = 0
-  s.say("owner", "!rooms")
-  assert.strictEqual(s.chat.filter((c) => c[0] === "owner" && /床が無い地点/.test(c[1])).length, 6)
-  // 最終戦と迷路だけある状態
-  s.say("owner", "!buildrooms finalpvp")
-  s.until(() => s.chat.some((c) => /部屋の建築が完了/.test(c[1])), 60)
-  s.until(() => s.ev("M.phase") === "INTER", 60)
-  assert.deepStrictEqual([...s.ev("candidates().map((c) => c.game.id)")], ["knockout"])
+  assert.strictEqual(s.say("p2", "!rank"), false)
+  s.ctx.onPlayerPressedButton("p1", "dg_rank")
+  assert.ok(s.chat.some((c) => c[0] === "p2" && /1位  p1/.test(c[1])) && s.chat.some((c) => c[0] === "p1" && /1位  p3/.test(c[1])))
   assert.deepStrictEqual([...s.errors()], [])
 })
 
@@ -1262,32 +1320,6 @@ test("!buildrooms は未読み込みチャンクでも全部屋を完成させ�
   const ring = s.ev("ringCells(CFG.arenas.knockout, -1, 13)").length
   assert.strictEqual(extra.length, ring, "ノックアウトの床以外は同じ")
   assert.deepStrictEqual([...s.errors()], [])
-})
-
-test("未確認の部屋が実は未建築でも、抽選をやり直して 1 周できる", () => {
-  let rerolls = 0
-  for (let i = 0; i < 12; i++) {
-    const world = new Map(BASE.world)
-    const keep = ["finalPvp", "knockout"]
-    const probe = new Sim({ world })
-    // 最終戦とノックアウト以外の部屋を消す
-    for (const k of Object.keys(probe.ev("ROOM_TEMPLATES"))) {
-      if (keep.includes(k)) continue
-      for (const r of probe.ev("ROOM_TEMPLATES")[k](probe.ev("CFG").arenas[k])) {
-        for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) world.delete(x + "," + y + "," + z)
-      }
-    }
-    const s = new Sim({ world, alwaysLoaded: false, bots: bots(0.8) })
-    s.loadedOrig = s.loaded
-    // 部屋のチャンクは、近くへ行くまで読み込まれない
-    s.loaded = function (x, y, z) { return z < 80 && Math.abs(x) < 28 ? true : Object.values(this.players).some((p) => Math.hypot(p.pos[0] - x, p.pos[2] - z) < 48 && Math.abs(p.pos[0]) + Math.abs(p.pos[2] - 0) > 30) }
-    fill(s, 6)
-    s.until(() => s.ev("M.phase") === "WIN", 1500)
-    s.until(() => s.ev("M.phase") === "LOBBY", 20)
-    rerolls += s.chat.filter((c) => /抽選をやり直します/.test(c[1])).length
-    assert.deepStrictEqual([...s.errors()], [])
-  }
-  assert.ok(rerolls > 0, "やり直しが一度も起きていない")
 })
 
 test("!next で次のゲームを指定できる", () => {
