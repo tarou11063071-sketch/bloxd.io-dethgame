@@ -1,0 +1,2767 @@
+// ======================================================================
+//  ランダム・デスゲームサーバー  コアシステム + 自動建築  (Bloxd.io World Code)
+//
+//  導入: このファイル全体を World Code (F8) の index.js に貼り付けて保存し、
+//        管理者がチャットで !buildlobby を実行する。
+//
+//  目次
+//    1. CFG ............... 設定と全座標
+//    2. ゲームレジストリ .. GAMES_TYPE_A / B / TEAM_2 / TEAM_4 / FINAL
+//    3. 共通基盤 .......... 安全な API 呼び出し、タイマー、画面表示
+//    4. プレイヤー / DB 保存 / コイン / ミッション / ランキング
+//    5. 称号 / コスメ / 装備 / ショップ
+//    6. 戦闘管理
+//    7. 自動建築 .......... startLobbyBuild() / tickBuilder()
+//    8. NPC / 看板 / ランキング壁
+//    9. エリア移動 (ロビー / 観戦デッキ / アスレ / アリーナ)
+//   10. 優勝予想ベット
+//   11. 試合進行エンジン
+//   12. テスト用ゲーム 3 種
+//   13. コールバック
+// ======================================================================
+
+
+// ======================================================================
+//  1. CFG  (座標と数値はすべてここで変更する)
+// ======================================================================
+
+// 施設全体の基準点。ここだけ変えれば全エリアがまとめて移動する (整数で指定)。
+const ORIGIN = [0, 100, 0]
+const at = (dx, dy, dz) => [ORIGIN[0] + dx, ORIGIN[1] + dy, ORIGIN[2] + dz]
+
+const CFG = {
+  // ---- 進行 ----
+  minPlayers: 4,             // 開始に必要な人数
+  lobbySec: 30,              // ロビーのカウントダウン秒数
+  readySec: 3,               // 各ゲーム開始直後の静止カウント (落下しても復帰できる時間)
+  victorySec: 8,             // 優勝演出の秒数
+  stageWaitSec: 20,          // ステージのチャンク読み込みを待つ上限
+  intermission: { resultSec: 5, betSec: 10, totalSec: 15 },   // 0-5 結果 / 5-10 ベット / 10-15 抽選
+  roundsByPlayers: [[3, 1], [6, 2], [10, 3], [15, 4], [9999, 5]],  // [この人数以下, 最大ラウンド数]
+  teamMinPlayers: { TEAM2: 4, TEAM4: 8 },
+
+  // ---- 報酬 ----
+  startCoins: 100,           // 初参加時の所持コイン
+  winReward: 1500,
+  roundReward: 50,
+  killReward: 40,
+  specKillReward: 15,
+  goalReward: 80,            // 本戦アスレのゴール (ctx.rewardGoal で使用)
+  specGoalReward: 25,
+  specGoalCooldownSec: 20,   // 脱落者アスレの報酬クールダウン
+
+  // ---- 優勝予想ベット ----
+  betAmounts: [50, 100, 300, 500],
+  betOdds: [4.0, 3.0, 2.0, 1.5],   // 第1 / 第2 / 第3 / 第4ゲーム以降
+  betOddsFinal: 1.5,               // 最終戦直前
+
+  // ---- ミッション ----
+  missionResetHourOffset: 9,       // 日付の切り替え (UTC からの時差。9 = 日本時間 0 時)
+
+  // ---- 管理者 ----
+  // ワールドのオーナーとコード編集権限を持つ人は自動で管理者になる。
+  // それ以外の人を加える場合は、本人が !myid で確認した ID を入れる。
+  adminDbIds: [],
+  debugLog: false,                 // true にするとエラー内容をチャットのログに出す
+
+  // ---- 建築 ----
+  build: { blocksPerTick: 600, assistAfterMs: 3000 },
+
+  // ---- メインロビー (25 x 25) ----
+  lobbyPos: at(0.5, 2, 0.5),
+  lobbyFace: [0, 0, 1],            // 出現時に見る方向 (+z = 正面のショップ側)
+  npc: {
+    shop: at(-3.5, 2, 10.5),
+    mission: at(4.5, 2, 10.5),
+    bet: at(0.5, 27, 55.5),
+  },
+  rankBoards: { wins: at(-4.5, 6, -10.5), coins: at(5.5, 6, -10.5) },
+
+  // ---- 観戦ロビー (15 x 15 / ステージの真上) ----
+  spectatorLobbyPos: at(0.5, 26, 60.5),
+  spectatorFace: [0, 0, 1],
+  pads: {                          // 3 x 3 のワープ床の中心
+    deckToParkour: at(4.5, 26, 64.5),
+    deckToPvp: at(-3.5, 26, 64.5),
+    parkourToDeck: at(10.5, 26, 78.5),
+  },
+
+  // ---- 脱落者専用アスレチック ----
+  specParkourStart: at(14.5, 26, 78.5),
+  specParkourGoal: at(24.5, 35, 89.5),
+  specParkourFallDepth: 6,         // スタートよりこれだけ下に落ちたら戻す
+  // 中間足場。スタートからの [x, y, z] と半径 (1 = 3x3, 0 = 1x1)。ゴールを含めて全 14 ステップ
+  specParkourSteps: [
+    [0, 1, 6, 1], [0, 1, 12, 1], [0, 2, 16, 0], [4, 3, 16, 1], [10, 3, 16, 1],
+    [15, 4, 16, 1], [19, 3, 16, 0], [19, 4, 12, 1], [19, 4, 6, 1], [19, 5, 2, 0],
+    [15, 6, 2, 1], [10, 7, 2, 1], [10, 8, 6, 0],
+  ],
+
+  // ---- 脱落者専用 PvP アリーナ (21 x 21 の八角形) ----
+  specPvpArena: at(-19.5, 26, 88.5),
+  specPvpSpawns: [at(-12.5, 26, 88.5), at(-26.5, 26, 88.5), at(-19.5, 26, 95.5), at(-19.5, 26, 81.5)],
+  specPvpProtectMs: 2000,          // 復活直後の無敵時間
+
+  // ---- 本戦ステージ (center は足元の座標) ----
+  stages: {
+    knockout: { center: at(0.5, 0, 60.5), radius: 13 },
+    colorDash: { center: at(-39.5, 0, 60.5), tiles: 7, tileSize: 4 },
+    finalPvp: { center: at(40.5, 0, 60.5), radius: 10 },
+  },
+}
+
+
+// ======================================================================
+//  2. ゲームレジストリ
+//     ゲームオブジェクトを push するだけで抽選に加わる (書き方は 12 章の実例を参照)
+//       { id, name, category, stage, init, tick, onEliminate, cleanup }
+//       任意: prepare, onTimeout, onKill, rule, timeLimitSec, minPlayers, maxPlayers
+// ======================================================================
+
+const GAMES_TYPE_A = []   // 一定人数残り
+const GAMES_TYPE_B = []   // 全員生存制
+const GAMES_TEAM_2 = []   // 2 チーム戦
+const GAMES_TEAM_4 = []   // 4 チーム戦
+const GAMES_FINAL = []    // 1 対 1 最終戦
+
+
+// ======================================================================
+//  3. 共通基盤
+// ======================================================================
+
+const ERR = { seen: {}, list: [] }
+
+function logError(where, e) {
+  const msg = where + ": " + (e && e.message ? e.message : String(e))
+  if (ERR.seen[msg]) {
+    ERR.seen[msg]++
+    return
+  }
+  if (ERR.list.length >= 60) return
+  ERR.seen[msg] = 1
+  ERR.list.push(msg)
+  if (CFG.debugLog) {
+    try { api.log("[DG] " + msg) } catch (_) { /* ログ自体の失敗は無視 */ }
+  }
+}
+
+// すべての API 呼び出しはこの関数を通す。失敗しても undefined を返して進行を止めない。
+function call(name, ...args) {
+  try {
+    return api[name](...args)
+  } catch (e) {
+    logError(name, e)
+    return undefined
+  }
+}
+
+function callOr(fallback, name, ...args) {
+  const v = call(name, ...args)
+  return v === undefined || v === null ? fallback : v
+}
+
+// 自前の処理を例外から守る
+function guard(where, fn, fallback) {
+  try {
+    return fn()
+  } catch (e) {
+    logError(where, e)
+    return fallback
+  }
+}
+
+function nowMs() {
+  const t = call("now")
+  return typeof t === "number" ? t : Date.now()
+}
+
+const floor3 = (p) => [Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])]
+const add3 = (p, dx, dy, dz) => [p[0] + dx, p[1] + dy, p[2] + dz]
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)]
+
+function shuffled(arr) {
+  const a = arr.slice()
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const t = a[i]
+    a[i] = a[j]
+    a[j] = t
+  }
+  return a
+}
+
+// ---- タイマー ----
+const TIMERS = []
+
+function later(ms, fn, tag) {
+  TIMERS.push({ at: nowMs() + ms, fn, tag: tag || "" })
+}
+
+function cancelTimers(tag) {
+  for (let i = TIMERS.length - 1; i >= 0; i--) {
+    if (TIMERS[i].tag === tag) TIMERS.splice(i, 1)
+  }
+}
+
+function tickTimers(now) {
+  if (!TIMERS.length) return
+  const due = []
+  for (let i = TIMERS.length - 1; i >= 0; i--) {
+    if (TIMERS[i].at <= now) due.push(TIMERS.splice(i, 1)[0])
+  }
+  due.sort((a, b) => a.at - b.at)
+  for (const t of due) guard("timer:" + t.tag, t.fn)
+}
+
+// ---- 文字表示 ----
+const COL = {
+  red: "#ff4040", gold: "#ffcc33", white: "#ffffff", gray: "#a8a8a8",
+  green: "#66e066", blue: "#66b3ff", dark: "#c01818",
+}
+
+function txt(str, color, size, bold) {
+  const style = { color: color || COL.white }
+  if (size) style.fontSize = size + "px"
+  if (bold) style.fontWeight = "700"
+  return { str: String(str), style }
+}
+
+function say(pid, message, color) {
+  call("sendMessage", pid, message, { color: color || COL.white })
+}
+
+function sayAll(message, color) {
+  call("broadcastMessage", message, { color: color || COL.white })
+}
+
+function sound(pid, name, vol, rate) {
+  call("playSound", pid, name, vol === undefined ? 0.6 : vol, rate === undefined ? 1 : rate)
+}
+
+function soundAll(name, vol, rate) {
+  call("broadcastSound", name, vol === undefined ? 0.6 : vol, rate === undefined ? 1 : rate)
+}
+
+// 画面中央の表示。upper は大きい文字、lower は小さい文字。ms 後に自動で消える。
+function center(pid, upper, lower, ms, color) {
+  const st = P[pid]
+  if (!st) return
+  setOpt(pid, "middleTextUpper", upper ? [txt(upper, color || COL.white, 34, true)] : "")
+  setOpt(pid, "middleTextLower", lower ? [txt(lower, COL.white, 18)] : "")
+  st.centerUntil = nowMs() + (ms || 2500)
+}
+
+function clearCenter(pid) {
+  setOpt(pid, "middleTextUpper", "")
+  setOpt(pid, "middleTextLower", "")
+  P[pid].centerUntil = 0
+}
+
+function centerAll(upper, lower, ms, color) {
+  for (const pid in P) center(pid, upper, lower, ms, color)
+}
+
+// 値が変わった時だけ送るクライアントオプション設定
+function setOpt(pid, option, value) {
+  const st = P[pid]
+  if (!st) return
+  const key = JSON.stringify(value)
+  if (st.opt[option] === key) return
+  st.opt[option] = key
+  call("setClientOption", pid, option, value)
+}
+
+
+// ======================================================================
+//  4. プレイヤー / DB 保存 / コイン / ミッション / ランキング
+// ======================================================================
+
+// P[pid].mode
+//   "lobby"     試合外のロビー待機        "alive"   本戦の生存者
+//   "spectator" 観戦エリア (脱落 / 途中参加)  "waiting" 試合中にロビーで待機
+// P[pid].zone  "lobby" | "deck" | "parkour" | "pvp" | "stage"
+const P = {}
+
+const DB_KEY = "dg_save_v1"
+const RANK_KEY = "dg_rank_v1"
+
+function emptySave() {
+  return {
+    c: 0,        // コイン
+    w: 0,        // 優勝回数
+    k: 0,        // 総キル数
+    r: 0,        // 突破ラウンド数
+    t: [], e: "",           // 購入済み称号 / 装備中の称号
+    o: [], h: "", s: "",    // 購入済みコスメ / 装備中の帽子 / 装備中の移動速度
+    g: [], ge: "",          // 購入済み観戦 PvP 装備 / 選択中の装備
+    d: 0, m: {}, f: [],     // ミッションの日付 / 進捗 / 達成済み
+  }
+}
+
+function ensurePlayer(pid) {
+  if (P[pid]) return P[pid]
+  const st = {
+    pid,
+    name: String(callOr("Player", "getEntityName", pid)),
+    dbId: String(callOr(pid, "getPlayerDbId", pid)),
+    save: emptySave(), loaded: false, loadRetryAt: 0, dirty: false, savedAt: 0,
+    mode: "lobby", zone: "lobby",
+    opt: {}, shopSig: {}, centerUntil: 0,
+    tpAt: 0, protectUntil: 0, deathAt: 0, hitBy: null, goalReadyAt: 0, npcAt: 0,
+  }
+  P[pid] = st
+  loadSave(st)
+  return st
+}
+
+function numOr(v, d) {
+  return typeof v === "number" && isFinite(v) ? v : d
+}
+
+function loadSave(st) {
+  let raw
+  try {
+    raw = api.getPlayerDbValue(st.pid, DB_KEY)
+  } catch (e) {
+    // 読めない間は保存もしない (既存データの上書き消失を防ぐ)
+    logError("getPlayerDbValue", e)
+    st.loadRetryAt = nowMs() + 3000
+    return
+  }
+  const pending = st.save
+  const s = emptySave()
+  if (raw === null || raw === undefined || raw === "") {
+    s.c = CFG.startCoins
+  } else {
+    try {
+      const d = JSON.parse(String(raw))
+      s.c = Math.max(0, Math.floor(numOr(d.c, 0)))
+      s.w = numOr(d.w, 0)
+      s.k = numOr(d.k, 0)
+      s.r = numOr(d.r, 0)
+      s.d = numOr(d.d, 0)
+      for (const key of ["t", "o", "g", "f"]) if (Array.isArray(d[key])) s[key] = d[key]
+      for (const key of ["e", "h", "s", "ge"]) if (typeof d[key] === "string") s[key] = d[key]
+      if (d.m && typeof d.m === "object") s.m = d.m
+    } catch (e) {
+      logError("saveData", e)
+      call("setPlayerDbValue", st.pid, DB_KEY + "_bak", String(raw))
+    }
+  }
+  // 読み込み前に得た分を合算する
+  s.c += pending.c
+  s.w += pending.w
+  s.k += pending.k
+  s.r += pending.r
+  st.save = s
+  st.loaded = true
+  st.dirty = true
+  if (PENDING_PAY[st.dbId]) {
+    const pay = PENDING_PAY[st.dbId]
+    delete PENDING_PAY[st.dbId]
+    addCoins(st.pid, pay.amount, pay.label)
+  }
+  applyTitle(st.pid)
+  syncShop(st.pid)
+}
+
+function savePlayer(st, force) {
+  if (!st.loaded || !st.dirty) return
+  const now = nowMs()
+  if (!force && now - st.savedAt < 3000) return
+  try {
+    api.setPlayerDbValue(st.pid, DB_KEY, JSON.stringify(st.save))
+    st.dirty = false
+    st.savedAt = now
+  } catch (e) {
+    logError("setPlayerDbValue", e)
+  }
+  updateRank(st)
+}
+
+function saveAll(force) {
+  for (const pid in P) savePlayer(P[pid], force)
+}
+
+// ---- コイン ----
+const PENDING_PAY = {}   // 退出中の人への未払い分 (再参加時に渡す)
+
+function addCoins(pid, amount, label) {
+  const st = P[pid]
+  if (!st || !amount) return
+  st.save.c = Math.max(0, st.save.c + Math.floor(amount))
+  st.dirty = true
+  if (label) {
+    say(pid, (amount > 0 ? "+" : "") + amount + " Coins  (" + label + ")", amount > 0 ? COL.gold : COL.gray)
+  }
+  syncShop(pid)
+}
+
+function spendCoins(pid, amount) {
+  const st = P[pid]
+  if (!st || !st.loaded || st.save.c < amount) return false
+  st.save.c -= amount
+  st.dirty = true
+  return true
+}
+
+// 退出済みでも受け取れる支払い
+function payByDbId(dbId, amount, label) {
+  for (const pid in P) {
+    if (P[pid].dbId === dbId) {
+      addCoins(pid, amount, label)
+      savePlayer(P[pid], true)
+      return
+    }
+  }
+  const cur = PENDING_PAY[dbId]
+  PENDING_PAY[dbId] = { amount: (cur ? cur.amount : 0) + amount, label }
+}
+
+// ---- デイリーミッション ----
+const MISSIONS = [
+  { id: "round3", type: "round", goal: 3, reward: 150, name: "3ラウンド突破する", icon: "Iron Boots" },
+  { id: "kill3", type: "kill", goal: 3, reward: 120, name: "PvPで3キルする", icon: "Iron Sword" },
+  { id: "parkour2", type: "parkour", goal: 2, reward: 80, name: "脱落者アスレを2回クリアする", icon: "Block of Gold" },
+  { id: "bet1", type: "bet", goal: 1, reward: 200, name: "優勝予想を的中させる", icon: "Gold Trophy" },
+  { id: "win1", type: "win", goal: 1, reward: 300, name: "デスゲームで優勝する", icon: "Diamond Trophy" },
+]
+
+function missionDay() {
+  return Math.floor((nowMs() + CFG.missionResetHourOffset * 3600000) / 86400000)
+}
+
+function refreshMissionDay(st) {
+  const day = missionDay()
+  if (st.save.d === day) return false
+  st.save.d = day
+  st.save.m = {}
+  st.save.f = []
+  st.dirty = true
+  return true
+}
+
+function progressMission(pid, type, amount) {
+  const st = P[pid]
+  if (!st) return
+  refreshMissionDay(st)
+  for (const m of MISSIONS) {
+    if (m.type !== type || st.save.f.indexOf(m.id) >= 0) continue
+    st.save.m[m.id] = Math.min(m.goal, numOr(st.save.m[m.id], 0) + (amount || 1))
+    st.dirty = true
+    if (st.save.m[m.id] >= m.goal) {
+      st.save.f.push(m.id)
+      say(pid, "[ミッション達成] " + m.name, COL.green)
+      sound(pid, "exp_levelup", 0.7, 1)
+      addCoins(pid, m.reward, "ミッション報酬")
+    }
+  }
+  syncShop(pid)
+}
+
+// ---- ランキング (ロビー DB に上位 10 人を保存) ----
+const RANK = { loaded: false, dirty: false, savedAt: 0, w: [], c: [] }
+
+function loadRank() {
+  let raw
+  try {
+    raw = api.getLobbyDbValue(RANK_KEY)
+  } catch (e) {
+    logError("getLobbyDbValue", e)
+    return
+  }
+  RANK.loaded = true
+  if (!raw) return
+  guard("rankData", () => {
+    const d = JSON.parse(String(raw))
+    if (Array.isArray(d.w)) RANK.w = d.w
+    if (Array.isArray(d.c)) RANK.c = d.c
+  })
+}
+
+function putRank(list, st, value) {
+  const i = list.findIndex((r) => r[0] === st.dbId)
+  if (i >= 0) {
+    if (list[i][2] === value && list[i][1] === st.name) return false
+    list.splice(i, 1)
+  }
+  if (value > 0) list.push([st.dbId, st.name, value])
+  list.sort((a, b) => b[2] - a[2])
+  if (list.length > 10) list.length = 10
+  return true
+}
+
+function updateRank(st) {
+  if (!RANK.loaded) return
+  const a = putRank(RANK.w, st, st.save.w)
+  const b = putRank(RANK.c, st, st.save.c)
+  if (a || b) RANK.dirty = true
+}
+
+function tickRank(now) {
+  if (!RANK.loaded) {
+    loadRank()
+    if (RANK.loaded) RANK.dirty = true
+    return
+  }
+  if (!RANK.dirty || now - RANK.savedAt < 5000) return
+  RANK.dirty = false
+  RANK.savedAt = now
+  call("setLobbyDbValue", RANK_KEY, JSON.stringify({ w: RANK.w, c: RANK.c }))
+  refreshRankBoards()
+}
+
+// ---- 管理者判定 ----
+function isAdmin(pid) {
+  const st = P[pid]
+  if (!st) return false
+  if (CFG.adminDbIds.indexOf(st.dbId) >= 0) return true
+  try {
+    if (api.ownerDbId && api.ownerDbId === st.dbId) return true
+    return api.getClientOption(pid, "canEditCode") === true
+  } catch (_) {
+    return false   // 権限を確認できない場合は一般プレイヤーとして扱う
+  }
+}
+
+
+// ======================================================================
+//  5. 称号 / コスメ / 装備 / ショップ
+// ======================================================================
+
+const TITLES = [
+  { id: "challenger", name: "挑戦者", cost: 100, color: "#c8c8c8", icon: "Stone Sword" },
+  { id: "survivor", name: "生存者", cost: 300, color: "#66e066", icon: "Iron Chestplate" },
+  { id: "prophet", name: "予言者", cost: 1000, color: "#c080ff", icon: "Beacon" },
+  { id: "pvpdemon", name: "PvPの鬼", cost: 1500, color: "#ff5050", icon: "Diamond Sword" },
+  { id: "overlord", name: "デスゲームの覇者", cost: 3000, color: "#ffcc33", icon: "Gold Trophy" },
+  { id: "tycoon", name: "大富豪", cost: 5000, color: "#66d9ff", icon: "Block of Diamond" },
+]
+
+const COSMETICS = [
+  { id: "speed1", kind: "speed", name: "移動速度アップ I", cost: 500, mult: 1.2, icon: "Speed", note: "ロビーでの移動速度 x1.2" },
+  { id: "speed2", kind: "speed", name: "移動速度アップ II", cost: 1200, mult: 1.4, icon: "Speed", note: "ロビーでの移動速度 x1.4" },
+  { id: "hat_red", kind: "hat", name: "深紅の結晶", cost: 600, block: "Red Glass", icon: "Red Glass", note: "ロビーで頭上に赤い結晶が浮かぶ" },
+  { id: "hat_gold", kind: "hat", name: "黄金の冠石", cost: 2000, block: "Block of Gold", icon: "Block of Gold", note: "ロビーで頭上に金塊が浮かぶ" },
+]
+
+// 防具スロット: 46 頭 / 47 胴 / 48 手 / 49 脚 / 50 足
+const GEAR = [
+  {
+    id: "", name: "標準装備", cost: 0, icon: "Wood Sword", note: "木の剣 + 木の防具",
+    items: [[0, "Wood Sword"], [47, "Wood Chestplate"], [49, "Wood Leggings"]],
+  },
+  {
+    id: "iron", name: "鉄騎士セット", cost: 600, icon: "Iron Sword", note: "鉄の剣 + 鉄の胴と脚",
+    items: [[0, "Iron Sword"], [47, "Iron Chestplate"], [49, "Iron Leggings"]],
+  },
+  {
+    id: "archer", name: "弓兵セット", cost: 900, icon: "Iron Bow", note: "石の剣 + 鉄の弓 + 矢32本 + 木の防具",
+    items: [[0, "Stone Sword"], [1, "Iron Bow"], [2, "Arrow", 32], [47, "Wood Chestplate"], [49, "Wood Leggings"]],
+  },
+  {
+    id: "duelist", name: "決闘者セット", cost: 2500, icon: "Diamond Sword", note: "ダイヤの剣 + 鉄の防具一式",
+    items: [[0, "Diamond Sword"], [46, "Iron Helmet"], [47, "Iron Chestplate"], [48, "Iron Gauntlets"], [49, "Iron Leggings"], [50, "Iron Boots"]],
+  },
+]
+
+const byId = (list, id) => list.find((x) => x.id === id) || null
+
+function giveKit(pid, items) {
+  for (const it of items) {
+    call("setItemSlot", pid, it[0], it[1], it.length > 2 ? it[2] : null)
+  }
+  call("setSelectedInventorySlotI", pid, 0)
+}
+
+function applyTitle(pid) {
+  const st = P[pid]
+  if (!st) return
+  const t = byId(TITLES, st.save.e)
+  const info = t
+    ? { content: [{ str: "[" + t.name + "] ", style: { color: t.color, fontWeight: "700" } }, { str: st.name, style: { color: COL.white } }] }
+    : null
+  call("setTargetedPlayerSettingForEveryone", pid, "nameTagInfo", info, true)
+}
+
+const inLobbyArea = (st) => st.zone === "lobby"
+
+// ロビー専用の特典。本戦と観戦エリアでは外す。
+function applyLobbyPerks(pid) {
+  const st = P[pid]
+  if (!st) return
+  const speed = byId(COSMETICS, st.save.s)
+  setOpt(pid, "speedMultiplier", inLobbyArea(st) && speed ? speed.mult : 1)
+  const hat = byId(COSMETICS, st.save.h)
+  const want = inLobbyArea(st) && hat ? hat.block : ""
+  if (st.hatOn === want || (!want && !st.hatOn)) return
+  st.hatOn = want
+  if (want) {
+    call("updateEntityNodeMeshAttachment", pid, "HeadMesh", "BloxdBlock", { blockName: want, size: 0.35 }, [0, 0.9, 0], [0, 0, 0])
+  } else {
+    call("updateEntityNodeMeshAttachment", pid, "HeadMesh", null)
+  }
+}
+
+// ---- ショップ定義 ----
+function setupShop() {
+  const cat = (key, title, prio, desc) =>
+    call("configureShopCategory", key, { customTitle: title, sortPriority: prio, description: desc })
+
+  call("createShopItem", "join", "deck", {
+    image: "eye", customTitle: "[観戦エリアへ行く]", buyButtonText: "移動する", sortPriority: 2,
+    description: "上空の観戦席、脱落者アスレ、脱落者PvP、優勝予想ベットで遊べます",
+  })
+  call("createShopItem", "join", "lobby", {
+    image: "house", customTitle: "[ロビーで待つ]", buyButtonText: "移動する", sortPriority: 1,
+    description: "次の試合が始まるまでメインロビーで待機します",
+  })
+  cat("join", "観戦 / 待機", 60, "試合中の居場所を選べます")
+
+  CFG.betAmounts.forEach((amount, i) => {
+    call("createShopItem", "bet", "bet" + amount, {
+      image: "Gold Trophy", amount, customTitle: amount + " Coins を賭ける",
+      buyButtonText: "賭ける", canBuy: false, sortPriority: 10 - i,
+      description: "優勝すると思う生存者を選んでください",
+      userInput: { type: "dropdown", dropdownOptions: [BET_NONE], shouldResetSelectionOnOptionsChange: true },
+    })
+  })
+  cat("bet", "優勝予想ベット", 50, "早く賭けるほど高倍率。最終戦の開始直前まで受付")
+
+  TITLES.forEach((t, i) => {
+    call("createShopItem", "titles", t.id, {
+      image: t.icon, customTitle: [txt("[" + t.name + "]", t.color, 0, true)], buyButtonText: t.cost + " Coins",
+      description: "名前とチャットに称号が付きます", sortPriority: 100 - i,
+    })
+  })
+  cat("titles", "称号", 40, "装備中の称号をもう一度押すと外れます")
+
+  COSMETICS.forEach((c, i) => {
+    call("createShopItem", "cosmetics", c.id, {
+      image: c.icon, customTitle: c.name, buyButtonText: c.cost + " Coins", description: c.note, sortPriority: 100 - i,
+    })
+  })
+  cat("cosmetics", "ロビーコスメ", 30, "ロビーにいる間だけ有効です")
+
+  GEAR.forEach((g, i) => {
+    call("createShopItem", "gear", "gear_" + g.id, {
+      image: g.icon, customTitle: g.name, buyButtonText: g.cost + " Coins", description: g.note, sortPriority: 100 - i,
+    })
+  })
+  cat("gear", "観戦PvP装備", 20, "脱落者専用PvPアリーナで使う装備です")
+
+  MISSIONS.forEach((m, i) => {
+    call("createShopItem", "missions", m.id, {
+      image: m.icon, customTitle: m.name, buyButtonText: "0 / " + m.goal, canBuy: false,
+      description: "報酬 " + m.reward + " Coins (達成すると自動で受け取れます)", sortPriority: 100 - i,
+    })
+  })
+  cat("missions", "ミッション", 10, "毎日 0 時にリセットされます")
+}
+
+// 個人ごとの表示 (価格 / 装備中 / 進捗)。変わった項目だけ送る。
+function shopFor(pid, category, key, changes) {
+  const st = P[pid]
+  const id = category + "/" + key
+  const sig = JSON.stringify(changes)
+  if (st.shopSig[id] === sig) return
+  st.shopSig[id] = sig
+  call("updateShopItemForPlayer", pid, category, key, changes)
+}
+
+function ownButton(st, owned, equipped, cost) {
+  if (equipped) return { buyButtonText: "装備中", isSelected: true, canBuy: true }
+  if (owned) return { buyButtonText: "装備する", isSelected: false, canBuy: true }
+  return { buyButtonText: cost + " Coins", isSelected: false, canBuy: st.save.c >= cost }
+}
+
+function syncShop(pid) {
+  const st = P[pid]
+  if (!st || !st.loaded || !BOOT.done) return
+  const s = st.save
+  for (const t of TITLES) shopFor(pid, "titles", t.id, ownButton(st, s.t.indexOf(t.id) >= 0, s.e === t.id, t.cost))
+  for (const c of COSMETICS) {
+    shopFor(pid, "cosmetics", c.id, ownButton(st, s.o.indexOf(c.id) >= 0, s.h === c.id || s.s === c.id, c.cost))
+  }
+  for (const g of GEAR) {
+    shopFor(pid, "gear", "gear_" + g.id, ownButton(st, !g.cost || s.g.indexOf(g.id) >= 0, s.ge === g.id, g.cost))
+  }
+  for (const m of MISSIONS) {
+    const done = s.f.indexOf(m.id) >= 0
+    shopFor(pid, "missions", m.id, {
+      buyButtonText: done ? "達成済み" : numOr(s.m[m.id], 0) + " / " + m.goal, isSelected: done, canBuy: false,
+    })
+  }
+  const inMatch = M.phase !== "LOBBY"
+  const free = inMatch && st.mode !== "alive"
+  shopFor(pid, "join", "deck", { canBuy: free, buyButtonText: free ? "移動する" : inMatch ? "生存中" : "試合中のみ" })
+  shopFor(pid, "join", "lobby", { canBuy: free, buyButtonText: free ? "移動する" : inMatch ? "生存中" : "試合中のみ" })
+  const canBet = betOpen() && canPlayerBet(st)
+  for (const amount of CFG.betAmounts) {
+    shopFor(pid, "bet", "bet" + amount, { canBuy: canBet && s.c >= amount })
+  }
+}
+
+function shopInfo(pid, message) {
+  call("sendOverShopInfo", pid, message)
+  say(pid, message, COL.gold)
+}
+
+// 未購入なら購入して装備、購入済みなら装備と解除を切り替える
+function buyOrEquip(pid, item, owned, isOn, equip) {
+  const st = P[pid]
+  if (item.cost && owned.indexOf(item.id) < 0) {
+    if (!spendCoins(pid, item.cost)) {
+      shopInfo(pid, "コインが足りません (必要 " + item.cost + " / 所持 " + st.save.c + ")")
+      return
+    }
+    owned.push(item.id)
+    equip(true)
+    shopInfo(pid, item.name + " を購入して装備しました")
+    sound(pid, "cashRegister", 0.6, 1)
+  } else {
+    equip(!isOn)
+    shopInfo(pid, item.name + (isOn ? " を外しました" : " を装備しました"))
+  }
+  st.dirty = true
+  savePlayer(st, true)
+  syncShop(pid)
+}
+
+function onShop(pid, category, key, userInput) {
+  const st = P[pid]
+  if (!st) return
+  if (!st.loaded) {
+    shopInfo(pid, "データを読み込み中です。少し待ってからお試しください")
+    return
+  }
+  const s = st.save
+  if (category === "titles") {
+    const t = byId(TITLES, key)
+    if (!t) return
+    buyOrEquip(pid, t, s.t, s.e === t.id, (on) => { s.e = on ? t.id : "" })
+    applyTitle(pid)
+  } else if (category === "cosmetics") {
+    const c = byId(COSMETICS, key)
+    if (!c) return
+    const slot = c.kind === "speed" ? "s" : "h"
+    buyOrEquip(pid, c, s.o, s[slot] === c.id, (on) => { s[slot] = on ? c.id : "" })
+    applyLobbyPerks(pid)
+  } else if (category === "gear") {
+    const g = byId(GEAR, String(key).replace("gear_", ""))
+    if (!g) return
+    buyOrEquip(pid, g, s.g, false, () => { s.ge = g.id })
+    if (st.zone === "pvp") equipArena(pid)
+  } else if (category === "bet") {
+    placeBet(pid, Number(String(key).replace("bet", "")), userInput)
+  } else if (category === "join") {
+    if (M.phase === "LOBBY" || st.mode === "alive") {
+      shopInfo(pid, "試合中の脱落者と途中参加者だけが使えます")
+    } else if (key === "deck") {
+      goDeck(pid)
+    } else {
+      st.mode = "waiting"
+      place(pid, "lobby")
+      say(pid, "次の試合が始まるまでロビーで待機します", COL.gray)
+    }
+  }
+}
+
+
+// ======================================================================
+//  6. 戦闘管理  (同じグループの相手だけ攻撃できる)
+// ======================================================================
+
+// COMBAT[pid] = { group, mode }   mode: "damage" 通常戦闘 / "push" ダメージなしの押し合い
+const COMBAT = {}
+
+function setPair(a, b, on) {
+  call("setOtherEntitySetting", a, b, "canAttack", on)
+  call("setOtherEntitySetting", b, a, "canAttack", on)
+}
+
+function joinCombat(pid, group, mode) {
+  if (!P[pid]) return
+  leaveCombat(pid)
+  for (const q in COMBAT) if (COMBAT[q].group === group) setPair(pid, q, true)
+  COMBAT[pid] = { group, mode: mode || "damage" }
+  setOpt(pid, "invincible", false)
+}
+
+function leaveCombat(pid) {
+  const c = COMBAT[pid]
+  if (c) {
+    delete COMBAT[pid]
+    for (const q in COMBAT) if (COMBAT[q].group === c.group) setPair(pid, q, false)
+  }
+  setOpt(pid, "invincible", true)
+}
+
+// onPlayerDamagingOtherPlayer の本体
+function judgeDamage(attacker, victim) {
+  const a = COMBAT[attacker]
+  const v = COMBAT[victim]
+  if (!v) return "preventDamage"
+  if (attacker === victim) return v.mode === "damage" ? undefined : "preventDamage"
+  if (!a || a.group !== v.group) return "preventDamage"
+  const now = nowMs()
+  const sa = P[attacker]
+  const sv = P[victim]
+  if (!sa || !sv || now < sv.protectUntil) return "preventDamage"
+  if (M.ctx && (M.ctx.pending[attacker] || M.ctx.pending[victim])) return "preventDamage"
+  sa.protectUntil = 0   // 攻撃したら復活無敵は解除
+  sv.hitBy = { pid: attacker, at: now }
+  if (v.mode === "push") {
+    if (now - (sv.pushedAt || 0) >= 350) {
+      sv.pushedAt = now
+      const p = callOr(null, "getPosition", attacker)
+      const q = callOr(null, "getPosition", victim)
+      if (p && q) {
+        const dx = q[0] - p[0]
+        const dz = q[2] - p[2]
+        const len = Math.max(0.1, Math.sqrt(dx * dx + dz * dz))
+        call("applyImpulse", victim, (dx / len) * 9, 4, (dz / len) * 9)
+        sound(victim, "hit1", 0.5, 1)
+      }
+    }
+    return "preventDamage"
+  }
+  return undefined
+}
+
+function healFull(pid) {
+  call("setHealth", pid, 100)
+}
+
+function findKiller(pid, attacker) {
+  const st = P[pid]
+  if (attacker && attacker !== pid && P[attacker]) return attacker
+  if (st && st.hitBy && nowMs() - st.hitBy.at < 8000 && P[st.hitBy.pid]) return st.hitBy.pid
+  return null
+}
+
+// 死亡画面を出さずに、脱落または即時リスポーンとして処理する
+function handleDeath(pid, attacker) {
+  const st = P[pid]
+  if (!st) return
+  const now = nowMs()
+  if (now - st.deathAt < 400) return
+  st.deathAt = now
+  const killer = findKiller(pid, attacker)
+  st.hitBy = null
+  if (st.zone === "pvp") {
+    if (killer) creditKill(killer, pid, CFG.specKillReward, "アリーナでキル")
+    st.protectUntil = now + 500
+    later(0, () => { if (P[pid] && P[pid].zone === "pvp") place(pid, "pvp") }, "arena")
+  } else if (st.mode === "alive" && M.phase === "PLAY" && M.ctx && M.ctx.started) {
+    if (killer) {
+      creditKill(killer, pid, CFG.killReward, "本戦でキル")
+      runHook(M.ctx.game, "onKill", M.ctx, killer, pid)
+    }
+    M.ctx.eliminate(pid, killer ? P[killer].name + " に倒された" : "倒れた")
+  }
+}
+
+function creditKill(killer, victim, reward, label) {
+  const st = P[killer]
+  if (!st) return
+  st.save.k++
+  st.dirty = true
+  addCoins(killer, reward, label)
+  progressMission(killer, "kill", 1)
+  sound(killer, "successfulBowHit", 0.7, 1)
+  center(killer, "", (P[victim] ? P[victim].name : "相手") + " を倒した", 1500)
+}
+
+
+// ======================================================================
+//  7. 自動建築
+//     1 エリア = 1 グループ。グループは「座標 -> ブロック名」の関数で表し、
+//     1 tick に CFG.build.blocksPerTick マスずつ走査して、違うブロックだけ置き換える。
+//     未読み込みチャンク ("Unloaded") に当たったら、その場所で待って必ず続きから再開する。
+// ======================================================================
+
+const BUILDER = { groups: [], lobby: null }
+
+// regions: [{ min: [x,y,z], max: [x,y,z], at: (x,y,z) => ブロック名 | null(触らない) }]
+function enqueueBuild(key, regions, opts) {
+  const o = opts || {}
+  BUILDER.groups = BUILDER.groups.filter((g) => g.key !== key)
+  let total = 0
+  for (const r of regions) {
+    total += (r.max[0] - r.min[0] + 1) * (r.max[1] - r.min[1] + 1) * (r.max[2] - r.min[2] + 1)
+  }
+  const g = {
+    key, regions, total, label: o.label || key, priority: o.priority || 0, onDone: o.onDone || null,
+    initiator: o.initiator || null, ri: 0, pos: null, visited: 0, placed: 0,
+    blockedAt: 0, retryAt: 0, failCount: 0,
+  }
+  BUILDER.groups.push(g)
+  BUILDER.groups.sort((a, b) => b.priority - a.priority)
+  return g
+}
+
+function isBuilding(key) {
+  return BUILDER.groups.some((g) => g.key === key)
+}
+
+function tickBuilder() {
+  if (!BUILDER.groups.length) return
+  const now = nowMs()
+  let budget = CFG.build.blocksPerTick
+  for (const g of BUILDER.groups.slice()) {
+    if (budget <= 0) break
+    if (g.retryAt > now) continue
+    budget = stepBuild(g, budget, now)
+    if (g.ri >= g.regions.length) {
+      BUILDER.groups.splice(BUILDER.groups.indexOf(g), 1)
+      if (g.onDone) guard("build:" + g.key, () => g.onDone(g))
+    }
+  }
+  assistBuild(now)
+}
+
+function stepBuild(g, budget, now) {
+  let sinceCheck = 0
+  while (budget > 0 && g.ri < g.regions.length) {
+    const r = g.regions[g.ri]
+    if (!g.pos) g.pos = r.min.slice()
+    const x = g.pos[0]
+    const y = g.pos[1]
+    const z = g.pos[2]
+    const want = r.at(x, y, z)
+    if (want) {
+      let ok = false
+      try {
+        const cur = api.getBlock(x, y, z)
+        if (cur === "Unloaded") {
+          if (!g.blockedAt) g.blockedAt = now
+          g.retryAt = now + 250
+          return budget
+        }
+        if (cur !== want) {
+          api.setBlock(x, y, z, want)
+          g.placed++
+        }
+        ok = true
+      } catch (e) {
+        logError("build " + want, e)
+      }
+      if (!ok && ++g.failCount % 5 !== 0) {
+        // 一時的な失敗は同じ座標を 4 回まで再試行する
+        g.retryAt = now + 250
+        return budget
+      }
+      g.blockedAt = 0
+    }
+    budget--
+    g.visited++
+    // 次のマスへ (z -> x -> y の順)
+    if (++g.pos[2] > r.max[2]) {
+      g.pos[2] = r.min[2]
+      if (++g.pos[0] > r.max[0]) {
+        g.pos[0] = r.min[0]
+        if (++g.pos[1] > r.max[1]) {
+          g.pos = null
+          g.ri++
+        }
+      }
+    }
+    if (++sinceCheck >= 100) {
+      sinceCheck = 0
+      if (call("isNearInterrupt") === true) return 0
+    }
+  }
+  return budget
+}
+
+// 建築先のチャンクが読み込まれない時、実行した管理者を近くまで運んで読み込ませる
+function assistBuild(now) {
+  const job = BUILDER.lobby
+  if (!job || !job.pid || !P[job.pid] || P[job.pid].mode === "alive") return
+  const g = BUILDER.groups.find((q) => q.initiator === job.pid && q.blockedAt)
+  if (g && now - g.blockedAt >= CFG.build.assistAfterMs && g.pos) {
+    job.hold = [g.pos[0] + 0.5, g.pos[1] + 14, g.pos[2] + 0.5]
+    job.holdKey = g.key
+  }
+  if (!job.hold) return
+  if (!isBuilding(job.holdKey)) {
+    job.hold = null
+    return
+  }
+  call("setPosition", job.pid, job.hold[0], job.hold[1], job.hold[2])
+  call("setVelocity", job.pid, 0, 0, 0)
+  P[job.pid].tpAt = now
+}
+
+// 管理者コマンド !buildlobby の本体。何度実行しても壊れた部分だけを直す。
+function startLobbyBuild(pid) {
+  if (BUILDER.lobby) {
+    if (pid) say(pid, "[BUILD] すでに建築中です", COL.gray)
+    return false
+  }
+  const areas = [
+    { key: "area:lobby", label: "メインロビー", regions: lobbyRegions() },
+    { key: "area:deck", label: "観戦ロビー", regions: deckRegions() },
+    { key: "area:parkour", label: "脱落者専用アスレチック", regions: parkourRegions() },
+    { key: "area:arena", label: "脱落者専用PvPアリーナ", regions: arenaRegions() },
+  ]
+  const job = { pid: pid || null, left: areas.length, placed: 0, hold: null, holdKey: "" }
+  BUILDER.lobby = job
+  let total = 0
+  areas.forEach((a, i) => {
+    const g = enqueueBuild(a.key, a.regions, {
+      label: a.label, priority: 10 - i, initiator: pid || null,
+      onDone: (done) => {
+        job.left--
+        job.placed += done.placed
+        if (job.pid) say(job.pid, "[BUILD] " + done.label + " 完了 (" + (areas.length - job.left) + "/" + areas.length + ")", COL.gray)
+        if (job.left === 0) finishLobbyBuild(job)
+      },
+    })
+    total += g.total
+  })
+  sayAll("[BUILD] ロビー・観戦エリアの建築を開始しました", COL.gold)
+  if (pid) say(pid, "[BUILD] 対象 " + total + " マス / 1 tick あたり " + CFG.build.blocksPerTick, COL.gray)
+  return true
+}
+
+function finishLobbyBuild(job) {
+  BUILDER.lobby = null
+  READY.lobby = true
+  READY.deck = true
+  sayAll("[BUILD] ロビー・観戦エリアの建築が完了しました！", COL.gold)
+  resetNpcs()
+  RANK.dirty = true
+  for (const pid in P) {
+    const st = P[pid]
+    if (st.zone === "lobby") place(pid, "lobby")
+  }
+  if (job.pid) say(job.pid, "[BUILD] 変更したブロック数: " + job.placed, COL.gray)
+}
+
+// 小さな範囲を今すぐ書き換える (ゲーム中の床の変化など)
+function setCells(cells, block) {
+  for (const c of cells) call("setBlock", c[0], c[1], c[2], block)
+}
+
+function box(min, max, fn) {
+  return { min, max, at: fn }
+}
+
+// ---- (1) メインロビー : 25 x 25 / 高さ 10 + ドーム屋根 ----
+function lobbyRegions() {
+  const c = floor3(CFG.lobbyPos)
+  const fy = c[1] - 2   // 床の高さ。台座の上面が lobbyPos の足元になる
+  const shop = floor3(CFG.npc.shop)
+  const mission = floor3(CFG.npc.mission)
+  const near = (x, z, n, r) => Math.abs(x - n[0]) <= r && Math.abs(z - n[2]) <= r
+  return [box([c[0] - 12, fy, c[2] - 12], [c[0] + 12, fy + 12, c[2] + 12], (x, y, z) => {
+    const dx = x - c[0]
+    const dz = z - c[2]
+    const dy = y - fy
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    const r = Math.max(ax, az)
+
+    if (dy === 0) {                       // 床の幾何学模様
+      if (r >= 12) return "Obsidian"
+      if (r === 11) return "Black Concrete"
+      if (r === 10) return "Red Concrete"
+      if (ax === az) return "Block of Gold"
+      if (ax === 0 || az === 0) return "Red Concrete"
+      if ((ax + az) % 4 === 0) return "Dark Red Stone"
+      return (ax + az) % 2 === 0 ? "Black Concrete" : "Gray Concrete"
+    }
+    if (dy === 10) {                      // 屋根 (階段状のドーム)
+      if (r < 8) return "Air"
+      if (r === 8) return "Block of Gold"
+      return r === 10 && dx % 5 === 0 && dz % 5 === 0 ? "Beacon" : "Black Concrete"
+    }
+    if (dy === 11) {
+      if (r > 8 || r < 5) return "Air"
+      return r === 5 ? "Block of Gold" : "Darkstone Bricks"
+    }
+    if (dy === 12) {
+      if (r > 5) return "Air"
+      if (ax === 0 && az === 0) return "Beacon"
+      return ax === 0 || az === 0 ? "Obsidian" : "Red Glass"
+    }
+    if (ax >= 10 && az >= 10) {           // 四隅の柱と照明
+      if (ax === 10 && az === 10 && (dy === 3 || dy === 7)) return "Beacon"
+      return dy === 1 || dy === 9 ? "Obsidian" : "Darkstone Bricks"
+    }
+    if (dz === -12 && ax <= 9) {          // 背面のランキング壁
+      if (dy === 9) return "Darkstone Bricks"
+      if (dy === 1 || dy === 8 || ax === 9 || ax === 0) return "Block of Gold"
+      return "Black Concrete"
+    }
+    if (dz === 12 && dy <= 6) {           // NPC の背景パネル
+      for (const n of [shop, mission]) {
+        const nx = Math.abs(x - n[0])
+        if (nx <= 2) return nx === 2 || dy === 6 ? "Block of Gold" : "Red Concrete"
+      }
+    }
+    if (r === 12) {                       // 外周のガラス壁
+      if (dy === 1) return "Obsidian"
+      if (dy === 9) return "Darkstone Bricks"
+      if (ax === 6 || az === 6) return "Obsidian"
+      return dy === 5 ? "Red Glass" : "Black Glass"
+    }
+    if (dy === 1) {
+      if (r <= 2) {                       // 中央のスポーン台座
+        if (r === 0) return "Block of Gold"
+        if (r === 1) return "Red Concrete"
+        return ax === az ? "Block of Gold" : "Obsidian"
+      }
+      for (const n of [shop, mission]) {  // NPC 専用台座
+        if (near(x, z, n, 1)) return x === n[0] && z === n[2] ? "Block of Gold" : "Obsidian"
+      }
+    }
+    return "Air"
+  })]
+}
+
+// ---- (2) 観戦ロビー : 15 x 15 のガラス床デッキ ----
+function deckRegions() {
+  const c = floor3(CFG.spectatorLobbyPos)
+  const fy = c[1] - 1
+  const bet = floor3(CFG.npc.bet)
+  const toParkour = floor3(CFG.pads.deckToParkour)
+  const toPvp = floor3(CFG.pads.deckToPvp)
+  const dist = (x, z, n) => Math.max(Math.abs(x - n[0]), Math.abs(z - n[2]))
+  return [box([c[0] - 7, fy, c[2] - 7], [c[0] + 7, fy + 6, c[2] + 7], (x, y, z) => {
+    const ax = Math.abs(x - c[0])
+    const az = Math.abs(z - c[2])
+    const dy = y - fy
+    const r = Math.max(ax, az)
+    if (dy === 0) {
+      if (dist(x, z, toParkour) <= 1) return dist(x, z, toParkour) === 0 ? "Lime Neon" : "Lime Concrete"
+      if (dist(x, z, toPvp) <= 1) return dist(x, z, toPvp) === 0 ? "Red Neon" : "Red Concrete"
+      if (r === 7) return "Obsidian"
+      if (r === 0) return "Block of Gold"
+      if (r === 1) return "Black Concrete"
+      if (ax === az) return "Red Glass"
+      return "Glass"
+    }
+    if (ax >= 6 && az >= 6) {                       // 四隅の柱
+      if (ax === 7 && az === 7) return dy === 6 ? "Beacon" : dy === 5 ? "Block of Gold" : "Darkstone Bricks"
+      return dy <= (r === 7 ? 4 : 1) ? "Darkstone Bricks" : "Air"
+    }
+    if (r === 7) return dy <= 4 ? "Glass" : "Air"   // 見晴らしを保つガラス柵
+    if (y === bet[1] - 1 && dist(x, z, bet) <= 1) return dist(x, z, bet) === 0 ? "Block of Gold" : "Obsidian"
+    return "Air"
+  })]
+}
+
+// ---- (3) 脱落者専用アスレチック : 中間 13 足場 + ゴール ----
+const STEP_COLORS = ["Red Concrete", "Orange Concrete", "Yellow Concrete", "Lime Concrete", "Cyan Concrete", "Blue Concrete", "Purple Concrete"]
+
+// 足元座標 pos の真下に、半径 half の足場と頭上の空間を作る
+function platform(pos, half, blockAt) {
+  const c = floor3(pos)
+  return box([c[0] - half, c[1] - 1, c[2] - half], [c[0] + half, c[1] + 3, c[2] + half], (x, y, z) => {
+    if (y !== c[1] - 1) return "Air"
+    return blockAt(Math.max(Math.abs(x - c[0]), Math.abs(z - c[2])))
+  })
+}
+
+function parkourRegions() {
+  const s = CFG.specParkourStart
+  const list = [
+    platform(s, 2, (r) => (r === 2 ? "Green Concrete" : "Lime Concrete")),
+    platform(CFG.pads.parkourToDeck, 1, (r) => (r === 0 ? "Light Blue Neon" : "Light Blue Concrete")),
+  ]
+  CFG.specParkourSteps.forEach((p, i) => {
+    list.push(platform(add3(s, p[0], p[1], p[2]), p[3], () => STEP_COLORS[i % STEP_COLORS.length]))
+  })
+  list.push(platform(CFG.specParkourGoal, 2, (r) => (r === 1 ? "Yellow Neon" : "Block of Gold")))
+  return list
+}
+
+// ---- (4) 闘技場 : 21 x 21 の八角形 (脱落者用と最終戦で共用) ----
+function octagonArena(center3, radius, opts) {
+  const c = floor3(center3)
+  const fy = c[1] - 1
+  const cut = Math.floor(radius * 1.4)
+  const inside = (dx, dz) => {
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    return Math.max(ax, az) <= radius && ax + az <= cut
+  }
+  const isEdge = (dx, dz) => inside(dx, dz) &&
+    !(inside(dx + 1, dz) && inside(dx - 1, dz) && inside(dx, dz + 1) && inside(dx, dz - 1))
+  return [box([c[0] - radius, fy, c[2] - radius], [c[0] + radius, fy + 6, c[2] + radius], (x, y, z) => {
+    const dx = x - c[0]
+    const dz = z - c[2]
+    const dy = y - fy
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    if (!inside(dx, dz)) return "Air"
+    const edge = isEdge(dx, dz)
+    if (dy === 0) {
+      if (edge) return "Obsidian"
+      const r = Math.max(ax, az)
+      if (r <= 1) return r === 0 ? "Block of Gold" : "Red Concrete"
+      if (ax === az) return "Dark Red Stone"
+      if (r === 6) return "Red Concrete"
+      return (ax + az) % 2 === 0 ? "Black Concrete" : "Gray Concrete"
+    }
+    if (edge) {                                   // 高い外壁と観戦用のガラス窓
+      if (dy <= 2) return "Darkstone Bricks"
+      if (dy === 6) return (ax + az) % 3 === 0 ? "Beacon" : "Obsidian"
+      if (dy === 5) return "Block of Gold"
+      return opts.window
+    }
+    if (ax === 4 && az === 4 && dy <= 3) return dy === 3 ? "Red Neon" : "Obsidian"   // 柱 4 本
+    if (az === 4 && ax <= 1 && dy === 1) return "Dark Red Brick"                      // 段差 2 か所
+    return "Air"
+  })]
+}
+
+function arenaRegions() {
+  return octagonArena(CFG.specPvpArena, 10, { window: "Red Glass" })
+}
+
+// ---- 本戦ステージ (ゲームの prepare / cleanup から使う) ----
+function buildStage(key, regions) {
+  enqueueBuild("stage:" + key, regions, { priority: 100 })
+}
+
+// 指定範囲を空気に戻す
+function clearStage(key, min, max) {
+  enqueueBuild("stage:" + key, [box(min, max, () => "Air")], { priority: 90 })
+}
+
+
+// ======================================================================
+//  8. NPC / 看板 / ランキング壁
+// ======================================================================
+
+// 足場ができているか (null = チャンク未読み込みで不明)。未建築の場所へ転送しないために使う。
+const READY = { lobby: null, deck: null, checkedAt: 0 }
+
+function checkReady(now) {
+  if (now - READY.checkedAt < 1000) return
+  READY.checkedAt = now
+  const test = (pos) => {
+    const c = floor3(pos)
+    const b = call("getBlock", c[0], c[1] - 1, c[2])
+    if (b === undefined || b === "Unloaded") return null
+    return b !== "Air"
+  }
+  const lobby = test(CFG.lobbyPos)
+  const deck = test(CFG.spectatorLobbyPos)
+  if (lobby !== null) READY.lobby = lobby
+  if (deck !== null) READY.deck = deck
+}
+
+const YAW = { plusZ: 0, minusZ: Math.PI }
+
+const NPCS = [
+  { id: "shop", name: "ショップ・称号NPC", pos: CFG.npc.shop, yaw: YAW.minusZ, skin: "trader_black", prompt: "ショップを開く", open: "titles" },
+  { id: "mission", name: "ミッションNPC", pos: CFG.npc.mission, yaw: YAW.minusZ, skin: "general", prompt: "ミッションを見る", open: "missions" },
+  { id: "bet", name: "優勝予想ベットNPC", pos: CFG.npc.bet, yaw: YAW.plusZ, skin: "wizard", prompt: "優勝者を予想する", open: "bet" },
+]
+
+// 浮かぶ看板。小さな箱の名札として文字を出す。
+const SIGNS = [
+  { id: "s_parkour", text: "脱落者アスレへ", pos: add3(CFG.pads.deckToParkour, 0, 2.6, 0), color: [80, 220, 80] },
+  { id: "s_pvp", text: "脱落者PvPへ", pos: add3(CFG.pads.deckToPvp, 0, 2.6, 0), color: [230, 40, 40] },
+  { id: "s_back", text: "観戦デッキへ戻る", pos: add3(CFG.pads.parkourToDeck, 0, 2.6, 0), color: [90, 170, 255] },
+  { id: "s_start", text: "アスレ スタート", pos: add3(CFG.specParkourStart, 0, 3.2, 0), color: [80, 220, 80] },
+  { id: "s_goal", text: "ゴール  +" + CFG.specGoalReward + " Coins", pos: add3(CFG.specParkourGoal, 0, 3.2, 0), color: [255, 204, 51] },
+  { id: "s_rank_w", board: "w", pos: CFG.rankBoards.wins, color: [255, 204, 51] },
+  { id: "s_rank_c", board: "c", pos: CFG.rankBoards.coins, color: [255, 204, 51] },
+]
+
+const ENT = {}   // 定義 id -> エンティティ id
+
+function supportReady(pos) {
+  const c = floor3(pos)
+  const b = call("getBlock", c[0], c[1] - 1, c[2])
+  return b !== undefined && b !== "Unloaded" && b !== "Air"
+}
+
+function sweepOld(pos) {
+  // コードを保存し直した時に残った古い NPC を消す
+  const ids = callOr([], "getEntitiesInRect", add3(pos, -0.6, -0.6, -0.6), add3(pos, 0.6, 1.2, 0.6))
+  for (const eid of ids) {
+    if (!P[eid] && call("getEntityType", eid) !== "Player") call("deleteMeshEntity", eid)
+  }
+}
+
+function ensureNpcs() {
+  if (BUILDER.lobby) return
+  for (const n of NPCS) {
+    if (entityAlive(n.id) || !supportReady(n.pos)) continue
+    sweepOld(n.pos)
+    const eid = call("attemptCreateMeshEntity", "Person", { size: 1, pose: "standing", textures: { head: n.skin } }, n.name)
+    if (!eid) continue
+    ENT[n.id] = eid
+    call("setPosition", eid, n.pos[0], n.pos[1], n.pos[2])
+    call("setTargetedPlayerSettingForEveryone", eid, "canAttack", false, true)
+    call("setTargetedPlayerSettingForEveryone", eid, "interactable", true, true)
+    call("setTargetedPlayerSettingForEveryone", eid, "interactionPrompt", n.prompt, true)
+    call("setTargetedPlayerSettingForEveryone", eid, "lockHeadToBody", true, true)
+    call("setEntityRotation", eid, 0, n.yaw, 0)
+  }
+  for (const s of SIGNS) {
+    const ready = s.board ? READY.lobby : READY.deck
+    const c = floor3(s.pos)
+    if (entityAlive(s.id) || !ready || call("getBlock", c[0], c[1], c[2]) === "Unloaded") continue
+    sweepOld(s.pos)
+    const rgb = s.color
+    const eid = call("attemptCreateMeshEntity", "Box", {
+      width: 0.22, height: 0.22, depth: 0.22, diffuseColor: rgb, emissiveColor: rgb, autoRotate: !s.board, hideDist: 48,
+    }, s.text || "")
+    if (!eid) continue
+    ENT[s.id] = eid
+    call("setPosition", eid, s.pos[0], s.pos[1], s.pos[2])
+    if (s.board) RANK.dirty = true
+  }
+}
+
+function entityAlive(id) {
+  if (!ENT[id]) return false
+  try {
+    if (api.getPosition(ENT[id])) return true
+  } catch (_) { /* 消えたエンティティは作り直す */ }
+  delete ENT[id]
+  return false
+}
+
+function resetNpcs() {
+  for (const id in ENT) {
+    call("deleteMeshEntity", ENT[id])
+    delete ENT[id]
+  }
+  ensureNpcs()
+}
+
+function refreshRankBoards() {
+  const show = (id, title, list, unit) => {
+    if (!ENT[id]) return
+    const content = [txt(title + "\n", COL.gold, 22, true)]
+    if (!list.length) content.push(txt("記録なし", COL.gray, 16))
+    list.slice(0, 10).forEach((r, i) => {
+      content.push(txt((i + 1) + "位  " + r[1] + "  " + r[2] + unit + "\n", i === 0 ? COL.gold : i < 3 ? COL.red : COL.white, 16, i < 3))
+    })
+    call("setTargetedPlayerSettingForEveryone", ENT[id], "multilineTextBox",
+      { content, backgroundColor: "rgba(10, 0, 0, 0.75)", visibleThroughWalls: false }, true)
+  }
+  show("s_rank_w", "優勝回数ランキング", RANK.w, " 回")
+  show("s_rank_c", "所持コインランキング", RANK.c, " Coins")
+}
+
+
+// ======================================================================
+//  9. エリア移動
+// ======================================================================
+
+function teleport(pid, pos, face) {
+  const st = P[pid]
+  if (!st) return
+  if (call("isAlive", pid) === false) call("forceRespawn", pid, pos)
+  else call("setPosition", pid, pos[0], pos[1], pos[2])
+  call("setVelocity", pid, 0, 0, 0)
+  if (face) call("setCameraDirection", pid, face)
+  st.tpAt = nowMs()
+}
+
+const jitter = (r) => (Math.random() * 2 - 1) * r
+
+function zoneSpawn(pid, zone) {
+  if (zone === "deck") return [add3(CFG.spectatorLobbyPos, jitter(1), 0, jitter(1)), CFG.spectatorFace]
+  if (zone === "parkour") return [CFG.specParkourStart, [0, 0, 1]]
+  if (zone === "pvp") {
+    const pos = safestSpawn(pid)
+    return [pos, [CFG.specPvpArena[0] - pos[0], 0, CFG.specPvpArena[2] - pos[2]]]
+  }
+  return [add3(CFG.lobbyPos, jitter(1.3), 0, jitter(1.3)), CFG.lobbyFace]
+}
+
+// アリーナの 4 地点のうち、他の人から最も遠い場所を選ぶ
+function safestSpawn(pid) {
+  let best = null
+  let bestDist = -1
+  for (const s of shuffled(CFG.specPvpSpawns)) {
+    let d = 9999
+    for (const q in P) {
+      if (q === pid || P[q].zone !== "pvp") continue
+      const p = call("getPosition", q)
+      if (p) d = Math.min(d, Math.abs(p[0] - s[0]) + Math.abs(p[2] - s[2]))
+    }
+    if (d > bestDist) {
+      best = s
+      bestDist = d
+    }
+  }
+  return best
+}
+
+// プレイヤーをエリアへ移し、装備・体力・戦闘状態・特典をまとめて切り替える
+function place(pid, zone, pos, face) {
+  const st = P[pid]
+  if (!st) return
+  if (zone === "deck" && READY.deck === false) zone = "lobby"
+  st.zone = zone
+  st.hitBy = null
+  leaveCombat(pid)
+  call("clearInventory", pid)
+  healFull(pid)
+  applyLobbyPerks(pid)
+  if (pos) {
+    teleport(pid, pos, face)
+  } else if (zone !== "lobby" || READY.lobby !== false) {
+    const s = zoneSpawn(pid, zone)
+    teleport(pid, s[0], s[1])
+  }
+  if (zone === "pvp") {
+    st.protectUntil = nowMs() + CFG.specPvpProtectMs
+    equipArena(pid)
+    joinCombat(pid, "arena", "damage")
+  }
+  refreshButtons(pid)
+  syncShop(pid)
+}
+
+function equipArena(pid) {
+  const st = P[pid]
+  if (!st) return
+  call("clearInventory", pid)
+  giveKit(pid, (byId(GEAR, st.save.ge) || GEAR[0]).items)
+}
+
+function goDeck(pid) {
+  const st = P[pid]
+  if (!st || M.phase === "LOBBY" || st.mode === "alive") return
+  st.mode = "spectator"
+  place(pid, "deck")
+}
+
+function refreshButtons(pid) {
+  const st = P[pid]
+  if (!st) return
+  const list = []
+  if (st.mode !== "alive") {
+    list.push({ id: "dg_shop", icon: "store", keycode: "KeyJ", description: st.mode === "lobby" ? "ショップ" : "ショップ / ベット" })
+    if (st.mode === "spectator" && st.zone !== "deck") {
+      list.push({ id: "dg_deck", icon: "eye", keycode: "KeyK", description: "観戦デッキへ戻る" })
+    }
+  }
+  setOpt(pid, "customButtons", list)
+}
+
+const onPad = (p, pad, half) =>
+  Math.abs(p[0] - pad[0]) <= half && Math.abs(p[2] - pad[2]) <= half && Math.abs(p[1] - pad[1]) <= 0.9
+
+// ワープ床 / ゴール / 落下の判定 (本戦の生存者は試合エンジン側で判定)
+function tickZones(now) {
+  for (const pid in P) {
+    const st = P[pid]
+    if (st.zone === "stage" || now - st.tpAt < 500) continue
+    const p = call("getPosition", pid)
+    if (!p) continue
+    if (st.zone === "deck") {
+      if (p[1] < CFG.spectatorLobbyPos[1] - 5) place(pid, "deck")
+      else if (onPad(p, CFG.pads.deckToParkour, 1.5)) {
+        place(pid, "parkour")
+        say(pid, "脱落者アスレ: ゴールで +" + CFG.specGoalReward + " Coins", COL.green)
+      } else if (onPad(p, CFG.pads.deckToPvp, 1.5)) {
+        place(pid, "pvp")
+        say(pid, "脱落者PvP: 1キルごとに +" + CFG.specKillReward + " Coins。何度でも復活できます", COL.red)
+      }
+    } else if (st.zone === "parkour") {
+      if (p[1] < CFG.specParkourStart[1] - CFG.specParkourFallDepth) {
+        place(pid, "parkour")
+        sound(pid, "fallsmall", 0.5, 1)
+      } else if (onPad(p, CFG.pads.parkourToDeck, 1.5)) {
+        place(pid, "deck")
+      } else if (onPad(p, CFG.specParkourGoal, 2.6)) {
+        parkourGoal(pid, now)
+      }
+    } else if (st.zone === "pvp") {
+      const a = CFG.specPvpArena
+      if (p[1] < a[1] - 5 || Math.abs(p[0] - a[0]) > 14 || Math.abs(p[2] - a[2]) > 14) place(pid, "pvp")
+    } else if (READY.lobby && p[1] < CFG.lobbyPos[1] - 10) {
+      if (st.mode === "lobby" && isAdmin(pid)) continue   // 管理者は建築のため外へ出られる
+      place(pid, "lobby")
+    }
+  }
+}
+
+function parkourGoal(pid, now) {
+  const st = P[pid]
+  if (now >= st.goalReadyAt) {
+    st.goalReadyAt = now + CFG.specGoalCooldownSec * 1000
+    addCoins(pid, CFG.specGoalReward, "脱落者アスレ クリア")
+    progressMission(pid, "parkour", 1)
+    sound(pid, "levelup", 0.6, 1)
+    center(pid, "GOAL", "+" + CFG.specGoalReward + " Coins  スタートへ戻ります", 2000, COL.gold)
+  } else {
+    center(pid, "GOAL", "次の報酬まで " + Math.ceil((st.goalReadyAt - now) / 1000) + " 秒", 2000, COL.gray)
+  }
+  place(pid, "parkour")
+}
+
+
+// ======================================================================
+//  10. 優勝予想ベット
+// ======================================================================
+
+const BET_NONE = "(受付停止中)"
+const BETS = { list: [], options: {}, sig: "" }   // list: { dbId, name, target, targetName, amount, odds }
+
+const betOpen = () => (M.phase === "INTER" || M.phase === "PLAY") && !M.betClosed
+
+// 賭けられるのは脱落者と途中参加者だけ
+const canPlayerBet = (st) => st.mode === "spectator" || st.mode === "waiting"
+
+function currentOdds() {
+  if (M.phase === "INTER" && M.next && M.next.isFinal) return CFG.betOddsFinal
+  const n = M.phase === "INTER" ? M.round + 1 : M.round
+  return CFG.betOdds[clamp(n - 1, 0, CFG.betOdds.length - 1)]
+}
+
+// 生存者が変わるたびに、選択肢と倍率を更新する
+function refreshBetShop() {
+  BETS.options = {}
+  const names = []
+  if (betOpen()) {
+    M.alive.forEach((pid, i) => {
+      if (!P[pid]) return
+      const label = (i + 1) + ". " + P[pid].name
+      BETS.options[label] = pid
+      names.push(label)
+    })
+  }
+  const odds = currentOdds()
+  const sig = JSON.stringify([names, odds])
+  if (sig !== BETS.sig) {
+    BETS.sig = sig
+    for (const amount of CFG.betAmounts) {
+      call("updateShopItem", "bet", "bet" + amount, {
+        buyButtonText: names.length ? "賭ける (x" + odds.toFixed(1) + ")" : BET_NONE,
+        description: names.length ? "的中で " + Math.floor(amount * odds) + " Coins" : "試合中の脱落者と途中参加者が賭けられます",
+        userInput: { type: "dropdown", dropdownOptions: names.length ? names : [BET_NONE], shouldResetSelectionOnOptionsChange: true },
+      })
+    }
+  }
+  for (const pid in P) syncShop(pid)
+}
+
+function placeBet(pid, amount, label) {
+  const st = P[pid]
+  if (!st || CFG.betAmounts.indexOf(amount) < 0) return
+  if (!betOpen()) return shopInfo(pid, "現在ベットは受け付けていません")
+  if (!canPlayerBet(st)) return shopInfo(pid, "生存中のプレイヤーは賭けられません")
+  const target = BETS.options[label]
+  if (!target || M.alive.indexOf(target) < 0 || !P[target]) return shopInfo(pid, "生存者を選び直してください")
+  const active = BETS.list.find((b) => b.dbId === st.dbId && M.alive.indexOf(b.target) >= 0)
+  if (active && active.target !== target) return shopInfo(pid, "すでに " + active.targetName + " に賭けています (1人だけ選べます)")
+  if (!spendCoins(pid, amount)) return shopInfo(pid, "コインが足りません (所持 " + st.save.c + ")")
+  const odds = currentOdds()
+  BETS.list.push({ dbId: st.dbId, name: st.name, target, targetName: P[target].name, amount, odds })
+  savePlayer(st, true)
+  syncShop(pid)
+  shopInfo(pid, P[target].name + " に " + amount + " Coins (x" + odds.toFixed(1) + ") を賭けました")
+  sound(pid, "coinsDrop", 0.6, 1)
+}
+
+// 生存者ごとの賭け金を集計した人気順
+function betRanking() {
+  const sum = {}
+  for (const b of BETS.list) {
+    if (M.alive.indexOf(b.target) < 0) continue
+    const s = sum[b.target] || (sum[b.target] = { name: b.targetName, coins: 0, count: 0 })
+    s.coins += b.amount
+    s.count++
+  }
+  return Object.keys(sum).map((k) => sum[k]).sort((a, b) => b.coins - a.coins || b.count - a.count)
+}
+
+function settleBets(winner) {
+  const list = BETS.list
+  BETS.list = []
+  const total = {}
+  for (const b of list) {
+    const t = total[b.dbId] || (total[b.dbId] = { win: 0, hit: false })
+    if (b.target === winner) {
+      t.hit = true
+      t.win += Math.floor(b.amount * b.odds)
+    }
+  }
+  for (const dbId in total) {
+    const online = Object.keys(P).find((pid) => P[pid].dbId === dbId)
+    if (total[dbId].hit) {
+      payByDbId(dbId, total[dbId].win, "優勝予想 的中")
+      if (online) {
+        center(online, "予想的中", "+" + total[dbId].win + " Coins", 4000, COL.gold)
+        sound(online, "cashRegister", 0.8, 1)
+        progressMission(online, "bet", 1)
+      }
+    } else if (online) {
+      say(online, "優勝予想は外れました", COL.gray)
+    }
+  }
+}
+
+// 試合が成立しなかった時や敗者復活した時の返金
+function refundBets(dbId, label) {
+  const rest = []
+  const sum = {}
+  for (const b of BETS.list) {
+    if (dbId && b.dbId !== dbId) rest.push(b)
+    else sum[b.dbId] = (sum[b.dbId] || 0) + b.amount
+  }
+  BETS.list = rest
+  for (const id in sum) payByDbId(id, sum[id], label)
+}
+
+
+// ======================================================================
+//  11. 試合進行エンジン
+//      LOBBY -> INTER (15 秒インターバル) -> PLAY -> INTER -> ... -> WIN -> LOBBY
+// ======================================================================
+
+const M = {
+  phase: "LOBBY",
+  countdownEnd: 0, countShown: -1,
+  alive: [],           // 生存者の pid
+  out: [],             // 脱落者 { pid, name, round }
+  round: 0, maxRounds: 0,
+  next: null,          // 次のゲーム { game, category, isFinal, target }
+  ctx: null,           // 進行中ゲームのコンテキスト
+  lastGameId: "", broken: {},
+  interStart: 0, interStep: 0, rouletteIdx: -1, waitSince: 0,
+  betClosed: false,
+  result: null,
+  winner: null, winAt: 0, fxAt: 0,
+}
+
+const REGISTRIES = [
+  ["A", () => GAMES_TYPE_A], ["B", () => GAMES_TYPE_B], ["TEAM2", () => GAMES_TEAM_2],
+  ["TEAM4", () => GAMES_TEAM_4], ["FINAL", () => GAMES_FINAL],
+]
+
+function runHook(game, hook, ...args) {
+  if (!game || typeof game[hook] !== "function") return undefined
+  return guard("game " + game.id + "." + hook, () => game[hook](...args))
+}
+
+function roundsFor(n) {
+  for (const r of CFG.roundsByPlayers) if (n <= r[0]) return r[1]
+  return 5
+}
+
+// ---- 抽選 ----
+function gamePool(category, aliveCount) {
+  const reg = REGISTRIES.find((r) => r[0] === category)[1]()
+  return reg.filter((g) => g && g.id && !M.broken[g.id] &&
+    aliveCount >= (g.minPlayers || 0) && aliveCount <= (g.maxPlayers || 9999))
+    .map((game) => ({ game, category }))
+}
+
+// 今の生存人数で抽選できるゲームの一覧
+function candidates() {
+  const n = M.alive.length
+  if (n <= 2) return gamePool("FINAL", n)
+  const roundNo = M.round + 1
+  const typeA = gamePool("A", n)
+  if (roundNo >= M.maxRounds && typeA.length) return typeA   // 最終戦の直前は必ず残り 2 人に絞る
+  let pool = typeA.concat(gamePool("B", n))
+  if (n >= CFG.teamMinPlayers.TEAM2) pool = pool.concat(gamePool("TEAM2", n))
+  if (n >= CFG.teamMinPlayers.TEAM4) pool = pool.concat(gamePool("TEAM4", n))
+  return pool
+}
+
+// 最終ラウンドはタイプ A 限定なので、そこから逆算して「この先も同じゲームが連続しない」候補だけを残す
+function planAhead(pool, n) {
+  let ok = gamePool("A", n).map((c) => c.game.id)
+  if (!ok.length || pool[0].category === "FINAL") return pool
+  for (let r = M.maxRounds - 1; r > M.round; r--) {
+    const later = ok
+    ok = pool.map((c) => c.game.id).filter((id) => later.some((x) => x !== id))
+    if (!ok.length) return pool
+  }
+  const rest = pool.filter((c) => ok.indexOf(c.game.id) >= 0)
+  return rest.length ? rest : pool
+}
+
+// 準備だけして使わなかったステージを片付ける
+function discardNext() {
+  if (!M.next) return
+  const g = M.next.game
+  M.next = null
+  runHook(g, "cleanup", { game: g, stage: CFG.stages[g.stage] || null, data: {} })
+}
+
+function chooseNext() {
+  discardNext()
+  const n = M.alive.length
+  const pool = candidates()
+  if (!pool.length) {
+    M.next = null
+    return
+  }
+  const notLast = (c) => c.game.id !== M.lastGameId
+  const planned = planAhead(pool, n).filter(notLast)
+  const fresh = planned.length ? planned : pool.filter(notLast)
+  const picked = pickRandom(fresh.length ? fresh : pool)
+  const last = M.round + 1 >= M.maxRounds
+  M.next = {
+    game: picked.game, category: picked.category, isFinal: picked.category === "FINAL",
+    target: picked.category === "A" ? (last ? 2 : Math.max(2, Math.floor(n / 2))) : 0,
+    names: pool.map((c) => c.game.name),
+  }
+  M.waitSince = 0
+  runHook(picked.game, "prepare", CFG.stages[picked.game.stage])
+}
+
+// 退出で人数が変わった時に、選んだゲームがまだ成立するか確認する
+function nextStillValid() {
+  const n = M.alive.length
+  const x = M.next
+  if (!x) return false
+  if (x.isFinal !== (n <= 2)) return false
+  if (x.category === "TEAM2" && n < CFG.teamMinPlayers.TEAM2) return false
+  if (x.category === "TEAM4" && n < CFG.teamMinPlayers.TEAM4) return false
+  return n >= (x.game.minPlayers || 0)
+}
+
+// ---- ロビー ----
+function tickLobby(now) {
+  const n = Object.keys(P).length
+  const ok = READY.lobby === true && READY.deck !== false && !BUILDER.lobby
+  if (!ok || n < CFG.minPlayers) {
+    if (M.countdownEnd) {
+      M.countdownEnd = 0
+      for (const pid in P) clearCenter(pid)
+      sayAll("人数が足りないためカウントダウンを中止しました (" + n + "/" + CFG.minPlayers + ")", COL.gray)
+    }
+    return
+  }
+  if (!M.countdownEnd) {
+    M.countdownEnd = now + CFG.lobbySec * 1000
+    M.countShown = -1
+    sayAll("まもなくデスゲームが始まります (" + CFG.lobbySec + "秒後)", COL.red)
+  }
+  const left = Math.ceil((M.countdownEnd - now) / 1000)
+  if (left !== M.countShown) {
+    M.countShown = left
+    if (left <= 0) return startMatch()
+    if (left <= 5 || left === 10 || left === 20 || left === 30) {
+      centerAll(String(left), "デスゲーム開始まで", 1100, left <= 5 ? COL.red : COL.white)
+      soundAll(left <= 3 ? "game_start_countdown_0" + (4 - left) : "beep", 0.5, 1)
+    }
+  }
+}
+
+function startMatch() {
+  cancelTimers("match")
+  M.alive = Object.keys(P)
+  M.out = []
+  M.round = 0
+  M.maxRounds = roundsFor(M.alive.length)
+  M.next = null
+  M.ctx = null
+  M.lastGameId = ""
+  M.broken = {}
+  M.betClosed = false
+  M.result = null
+  M.winner = null
+  M.countdownEnd = 0
+  BETS.list = []
+  for (const pid of M.alive) {
+    P[pid].mode = "alive"
+    refreshButtons(pid)
+  }
+  sayAll("デスゲーム開始。参加者 " + M.alive.length + " 人 / 最大 " + M.maxRounds + " ラウンド + 最終戦", COL.red)
+  soundAll("ominousBellHit", 0.7, 1)
+  enterInter(true)
+}
+
+// ---- 15 秒インターバル ----
+// first = true の時は、結果とベットを飛ばして抽選 (残り 5 秒) から始める
+function enterInter(first) {
+  M.phase = "INTER"
+  M.ctx = null
+  M.interStart = nowMs() - (first ? CFG.intermission.betSec * 1000 : 0)
+  M.interStep = first ? 2 : 0
+  M.rouletteIdx = -1
+  M.waitSince = 0
+  chooseNext()
+  refreshBetShop()
+  if (!first) showResult()
+}
+
+function showResult() {
+  const r = M.result
+  if (!r) return
+  sayAll("[結果] 第" + M.round + "ゲーム " + r.name + " 終了  生存 " + M.alive.length + " 人 / 脱落 " + r.outCount + " 人", COL.red)
+  if (r.outNames.length) sayAll("脱落: " + r.outNames.join(", "), COL.gray)
+  for (const pid in P) {
+    const alive = P[pid].mode === "alive"
+    center(pid, alive ? "突破" : "ラウンド終了",
+      "生存者 " + M.alive.length + " 人 / 脱落者 " + r.outCount + " 人" + (alive ? "   突破ボーナス +" + CFG.roundReward : ""),
+      CFG.intermission.resultSec * 1000, alive ? COL.green : COL.red)
+  }
+  soundAll("lowDrum1", 0.7, 1)
+}
+
+function showBetRanking() {
+  const top = betRanking().slice(0, 3)
+  const odds = currentOdds()
+  const lines = top.map((t, i) => (i + 1) + "位 " + t.name + "  " + t.coins + " Coins (" + t.count + "口)")
+  sayAll("[優勝予想 人気ランキング]  現在の倍率 x" + odds.toFixed(1), COL.gold)
+  if (!lines.length) sayAll("まだベットはありません", COL.gray)
+  for (const line of lines) sayAll(line, COL.white)
+  centerAll("優勝予想 人気 TOP3", lines.length ? lines.join("\n") : "まだベットはありません",
+    (CFG.intermission.betSec - CFG.intermission.resultSec) * 1000, COL.gold)
+  soundAll("coinsDrop", 0.5, 1)
+}
+
+// 抽選ルーレット。t は抽選開始からのミリ秒、全体の 7 割で決定表示に切り替える。
+function tickRoulette(t) {
+  const span = (CFG.intermission.totalSec - CFG.intermission.betSec) * 1000
+  const decideAt = span * 0.7
+  const title = M.next.isFinal ? "最終戦 抽選中" : "第" + (M.round + 1) + "ゲーム 抽選中"
+  if (t < decideAt) {
+    const f = t / decideAt
+    const idx = Math.floor((1 - (1 - f) * (1 - f)) * 26)   // だんだん遅くなる
+    if (idx === M.rouletteIdx) return
+    M.rouletteIdx = idx
+    const names = M.next.names
+    centerAll(names[idx % names.length], title, 1000, idx % 2 ? COL.white : COL.red)
+    soundAll("uiClick", 0.4, 1.2)
+  } else if (M.rouletteIdx !== 999) {
+    M.rouletteIdx = 999
+    const label = M.next.game.name + (M.next.category === "A" ? "  (残り" + M.next.target + "人まで)" : "")
+    centerAll(M.next.game.name, (M.next.isFinal ? "最終戦" : "第" + (M.round + 1) + "ゲーム") + " 決定" +
+      (M.next.category === "A" ? "  残り" + M.next.target + "人になるまで" : ""), 2000, COL.gold)
+    sayAll("[抽選] 次のゲームは " + label, COL.gold)
+    soundAll("horrorAccent1", 0.6, 1)
+  }
+}
+
+function tickInter(now) {
+  const n = M.alive.length
+  if (n === 0) return abortMatch("生存者がいなくなったため試合を終了しました")
+  if (n === 1) return champion(M.alive[0])
+  if (!nextStillValid()) {
+    chooseNext()
+    M.rouletteIdx = -1
+    refreshBetShop()
+  }
+  if (!M.next) return abortMatch("抽選できるゲームがないため試合を終了しました")
+  const t = now - M.interStart
+  if (M.interStep < 1 && t >= CFG.intermission.resultSec * 1000) {
+    M.interStep = 1
+    showBetRanking()
+  }
+  if (M.interStep < 2 && t >= CFG.intermission.betSec * 1000) M.interStep = 2
+  if (t >= CFG.intermission.totalSec * 1000) {
+    if (stageReady(now)) startRound()
+    return
+  }
+  if (M.interStep === 2) tickRoulette(t - CFG.intermission.betSec * 1000)
+}
+
+// 通常はインターバル中に建築が終わっている。
+// チャンクが未読み込みで終わっていない時だけ、生存者をステージ上空で待たせて読み込ませる。
+function stageReady(now) {
+  const key = M.next.game.stage
+  if (!key || !isBuilding("stage:" + key)) return true
+  if (!M.waitSince) M.waitSince = now
+  if (now - M.waitSince > CFG.stageWaitSec * 1000) {
+    abortMatch("ステージを準備できなかったため試合を中止しました")
+    return false
+  }
+  const c = CFG.stages[key].center
+  for (const pid of M.alive) {
+    teleport(pid, [c[0], c[1] + 14, c[2]])
+    center(pid, "", "ステージを準備しています", 600)
+  }
+  return false
+}
+
+// ---- ゲーム開始 ----
+function startRound() {
+  const x = M.next
+  M.next = null
+  M.lastGameId = x.game.id
+  if (x.isFinal) M.betClosed = true
+  else M.round++
+
+  const teams = x.category === "TEAM2" ? makeTeams(2) : x.category === "TEAM4" ? makeTeams(4) : null
+  const ctx = makeCtx(x, teams)
+  M.ctx = ctx
+  M.phase = "PLAY"
+  for (const pid of M.alive) {
+    P[pid].mode = "alive"
+    P[pid].zone = "stage"
+    refreshButtons(pid)
+    applyLobbyPerks(pid)
+  }
+  let failed = false
+  try {
+    x.game.init(ctx)
+  } catch (e) {
+    logError("game " + x.game.id + ".init", e)
+    failed = true
+  }
+  if (failed) {
+    // 開始に失敗したゲームは今回の試合では使わず、抽選からやり直す
+    M.broken[x.game.id] = true
+    if (x.isFinal) M.betClosed = false
+    else M.round--
+    leaveStage(ctx)
+    enterInter(true)
+    return
+  }
+  const rule = typeof x.game.rule === "function" ? guard("rule", () => x.game.rule(ctx), "") : x.game.rule || ""
+  sayAll((x.isFinal ? "[最終戦] " : "[第" + M.round + "ゲーム] ") + x.game.name + (rule ? "  -  " + rule : ""), COL.red)
+  ctx.ruleText = rule
+  refreshBetShop()
+}
+
+// ゲーム側に渡す操作一式。ゲームはこの ctx だけを使えば動く。
+function makeCtx(x, teams) {
+  const now = nowMs()
+  const ctx = {
+    game: x.game, category: x.category, isFinal: x.isFinal, target: x.target,
+    stage: CFG.stages[x.game.stage] || null,
+    round: M.round, teams, data: {}, score: {}, teamScore: [0, 0, 0, 0],
+    startAt: now + CFG.readySec * 1000, started: false, readyShown: -1,
+    endAt: x.category === "A" ? x.target : x.isFinal ? 1 : 2,   // この人数になったら終了
+    floor: x.category === "A" ? x.target : x.isFinal ? 1 : 2,   // これより下には減らさない
+    pending: {}, spawnOf: {}, outNames: [], over: false, cleared: false, tickErrors: 0,
+    ruleText: "", status: "",
+
+    now: () => nowMs(),
+    elapsed: () => nowMs() - ctx.startAt,          // 開始カウント後の経過ミリ秒
+    players: () => M.alive.filter((pid) => P[pid] && !ctx.pending[pid]),
+    name: (pid) => (P[pid] ? P[pid].name : "?"),
+    position: (pid) => call("getPosition", pid) || null,
+    teamOf: (pid) => (teams ? teams.findIndex((t) => t.indexOf(pid) >= 0) : -1),
+
+    // 開始位置へ配置する。開始カウント中に落ちてもここへ戻る。
+    spawn(pid, pos, face) {
+      ctx.spawnOf[pid] = [pos, face || null]
+      place(pid, "stage", pos, face)
+    },
+    teleport: (pid, pos, face) => teleport(pid, pos, face),
+    give: (pid, items) => giveKit(pid, items),
+    // mode: "damage" 通常戦闘 / "push" 押し合い。group を分けるとチームごとに味方を攻撃できなくなる
+    enableCombat(pids, mode, group) {
+      for (const pid of pids) joinCombat(pid, group || "main", mode || "damage")
+    },
+    disableCombat(pids) {
+      for (const pid of pids || M.alive) leaveCombat(pid)
+    },
+    // 脱落の申告。同じ tick に重なった時は rank が小さい人から順に脱落する。
+    eliminate(pid, reason, rank) {
+      if (ctx.over || ctx.pending[pid] || M.alive.indexOf(pid) < 0) return
+      ctx.pending[pid] = { reason: reason || "", rank: typeof rank === "number" ? rank : 0 }
+    },
+    // 全員生存制: 今残っている全員を突破扱いにして終える
+    finish() { ctx.cleared = true },
+    // チーム戦: 勝ったチーム以外を全員脱落させて終える
+    finishTeams(winners) {
+      if (!teams || ctx.over) return
+      const win = Array.isArray(winners) ? winners : [winners]
+      ctx.floor = 1
+      teams.forEach((t, i) => {
+        if (win.indexOf(i) < 0) for (const pid of t) ctx.eliminate(pid, "チーム敗北")
+      })
+      ctx.cleared = true
+    },
+    rewardGoal(pid) {
+      addCoins(pid, CFG.goalReward, "アスレチック ゴール")
+    },
+    announce(upper, lower, ms, color) { centerAll(upper, lower, ms, color) },
+    tell(pid, upper, lower, ms, color) { center(pid, upper, lower, ms, color) },
+    chat: (message, color) => sayAll(message, color),
+    sound: (name, vol, rate) => soundAll(name, vol, rate),
+    setStatus(text) { ctx.status = text },
+    setCells: (cells, block) => setCells(cells, block),
+  }
+  return ctx
+}
+
+// ---- チーム分けと敗者復活 ----
+function makeTeams(count) {
+  const need = (count - (M.alive.length % count)) % count
+  if (need > 0) {
+    const pool = shuffled(Object.keys(P).filter((pid) => {
+      if (M.alive.indexOf(pid) >= 0) return false
+      // 観戦エリアの人と、この試合の脱落者が対象
+      return P[pid].mode === "spectator" || M.out.some((o) => o.pid === pid)
+    }))
+    for (const pid of pool.slice(0, need)) revive(pid)
+  }
+  const teams = []
+  for (let i = 0; i < count; i++) teams.push([])
+  shuffled(M.alive).forEach((pid, i) => teams[i % count].push(pid))
+  return teams
+}
+
+function revive(pid) {
+  const st = P[pid]
+  if (!st) return
+  M.out = M.out.filter((o) => o.pid !== pid)
+  M.alive.push(pid)
+  st.mode = "alive"
+  leaveCombat(pid)
+  refundBets(st.dbId, "敗者復活のためベット返金")
+  sayAll("[敗者復活] " + st.name + " が復帰！", COL.green)
+  centerAll("[敗者復活]", st.name + " が復帰！", 2500, COL.green)
+  soundAll("trumpetFlare", 0.6, 1)
+}
+
+// ---- ゲーム進行 ----
+function tickPlay(now, ms) {
+  const ctx = M.ctx
+  if (!ctx) return abortMatch("試合データがないため終了しました")
+  if (!ctx.started) {
+    tickReady(ctx, now)
+  } else {
+    try {
+      if (typeof ctx.game.tick === "function") ctx.game.tick(ctx, ms)
+      ctx.tickErrors = 0
+    } catch (e) {
+      logError("game " + ctx.game.id + ".tick", e)
+      ctx.tickErrors++
+    }
+    const limit = (ctx.game.timeLimitSec || 180) * 1000
+    if (!ctx.cleared && (ctx.tickErrors >= 40 || now - ctx.startAt >= limit)) resolveTimeout(ctx)
+  }
+  resolveEliminations(ctx)
+}
+
+function tickReady(ctx, now) {
+  const left = Math.ceil((ctx.startAt - now) / 1000)
+  if (left > 0) {
+    if (left !== ctx.readyShown) {
+      ctx.readyShown = left
+      centerAll(String(left), ctx.game.name + (ctx.ruleText ? "  -  " + ctx.ruleText : ""), 1100, COL.white)
+      soundAll("beep", 0.4, 1)
+    }
+    // カウント中に落ちた人は開始位置へ戻す
+    for (const pid in ctx.spawnOf) {
+      const s = ctx.spawnOf[pid]
+      const p = P[pid] && M.alive.indexOf(pid) >= 0 ? call("getPosition", pid) : null
+      if (p && p[1] < s[0][1] - 2) teleport(pid, s[0], s[1])
+    }
+    return
+  }
+  ctx.started = true
+  centerAll("START", ctx.ruleText, 1500, COL.red)
+  soundAll("game_start_countdown_final", 0.6, 1)
+}
+
+// 制限時間切れ (またはゲーム側の異常) の決着
+function resolveTimeout(ctx) {
+  if (typeof ctx.game.onTimeout === "function" && !ctx.timedOut) {
+    ctx.timedOut = true
+    runHook(ctx.game, "onTimeout", ctx)
+    if (ctx.cleared || Object.keys(ctx.pending).length) return
+  }
+  const alive = shuffled(ctx.players())
+  if (ctx.category === "B") {
+    ctx.finish()
+  } else if (ctx.teams) {
+    const scores = ctx.teams.map((_, i) => ctx.teamScore[i] || 0)
+    const best = Math.max(...scores)
+    ctx.finishTeams(pickRandom(scores.map((s, i) => (s === best ? i : -1)).filter((i) => i >= 0)))
+  } else {
+    // 得点が低い順、同点なら体力が低い順、それも同じならランダム
+    const key = (pid) => (ctx.score[pid] || 0) * 1000 + callOr(0, "getHealth", pid)
+    alive.sort((a, b) => key(a) - key(b))
+    alive.slice(0, Math.max(0, alive.length - ctx.floor)).forEach((pid, i) => ctx.eliminate(pid, "時間切れ", i))
+  }
+}
+
+// この tick に申告された脱落をまとめて処理する。
+// floor の人数で必ず止めるため、全員が同時に落ちても最後まで残っていた上位者が生存扱いになる。
+function resolveEliminations(ctx) {
+  const ids = Object.keys(ctx.pending)
+  if (ids.length) {
+    const order = shuffled(ids).sort((a, b) => ctx.pending[a].rank - ctx.pending[b].rank)
+    for (const pid of order) {
+      if (M.alive.length <= ctx.floor) {
+        if (P[pid]) sayAll(P[pid].name + " は最後まで残ったため生存扱いになります", COL.green)
+        continue
+      }
+      const reason = ctx.pending[pid].reason
+      knockOut(ctx, pid, reason)
+    }
+    ctx.pending = {}
+    refreshBetShop()
+  }
+  checkRoundEnd()
+}
+
+function knockOut(ctx, pid, reason) {
+  const i = M.alive.indexOf(pid)
+  if (i < 0) return
+  M.alive.splice(i, 1)
+  const st = P[pid]
+  const name = st ? st.name : "?"
+  M.out.push({ pid, name, round: M.round })
+  ctx.outNames.push(name)
+  runHook(ctx.game, "onEliminate", ctx, pid, reason)
+  sayAll("[脱落] " + name + (reason ? "  (" + reason + ")" : "") + "   残り " + M.alive.length + " 人", COL.red)
+  soundAll("cannonFire1", 0.4, 0.8)
+  if (!st) return
+  st.mode = "spectator"
+  place(pid, "deck")
+  center(pid, "脱落", ctx.isFinal ? "準優勝です" : "観戦エリアで優勝予想ベットに参加できます", 4000, COL.red)
+}
+
+function checkRoundEnd() {
+  const ctx = M.ctx
+  if (M.phase !== "PLAY" || !ctx || ctx.over) return
+  const n = M.alive.length
+  if (ctx.isFinal) {
+    if (n === 1) champion(M.alive[0])
+    else if (n === 0) abortMatch("生存者がいなくなったため試合を終了しました")
+    return
+  }
+  if (ctx.cleared || n <= ctx.endAt) endRound()
+}
+
+function leaveStage(ctx) {
+  ctx.over = true
+  runHook(ctx.game, "cleanup", ctx)
+  for (const pid of M.alive) if (P[pid]) place(pid, "lobby")
+}
+
+function endRound() {
+  const ctx = M.ctx
+  // タイプ A が使えず最終ラウンドで絞りきれなかった場合の保険
+  if (M.round >= M.maxRounds) {
+    while (M.alive.length > 2) knockOut(ctx, pickRandom(M.alive), "最終ラウンドの人数調整")
+  }
+  leaveStage(ctx)
+  M.result = { name: ctx.game.name, outCount: ctx.outNames.length, outNames: ctx.outNames }
+  for (const pid of M.alive) {
+    const st = P[pid]
+    if (!st) continue
+    st.save.r++
+    addCoins(pid, CFG.roundReward, "第" + M.round + "ゲーム 突破ボーナス")
+    progressMission(pid, "round", 1)
+    savePlayer(st, true)
+  }
+  if (M.alive.length === 1) return champion(M.alive[0])
+  if (M.alive.length === 0) return abortMatch("生存者がいなくなったため試合を終了しました")
+  enterInter(false)
+}
+
+// ---- 優勝 ----
+function champion(pid) {
+  M.phase = "WIN"
+  M.winner = pid
+  M.winAt = nowMs()
+  M.fxAt = 0
+  M.betClosed = true
+  if (M.ctx) M.ctx.over = true
+  const st = P[pid]
+  leaveCombat(pid)
+  healFull(pid)
+  const name = st ? st.name : "?"
+  sayAll("[優勝] " + name + " がデスゲームを制しました！", COL.gold)
+  centerAll("優勝  " + name, "賞金 " + CFG.winReward + " Coins", CFG.victorySec * 1000, COL.gold)
+  soundAll("crowdCheer", 0.8, 1)
+  if (st) {
+    st.save.w++
+    addCoins(pid, CFG.winReward, "優勝賞金")
+    progressMission(pid, "win", 1)
+    savePlayer(st, true)
+  }
+  settleBets(pid)
+  refreshBetShop()
+}
+
+function tickWin(now) {
+  if (now - M.winAt >= CFG.victorySec * 1000) return resetToLobby()
+  if (now < M.fxAt) return
+  M.fxAt = now + 700
+  const p = P[M.winner] ? call("getPosition", M.winner) : null
+  if (!p) return
+  soundAll("firecracker" + (1 + Math.floor(Math.random() * 4)), 0.5, 1)
+  call("playParticleEffect", {
+    dir1: [-3, 4, -3], dir2: [3, 8, 3],
+    pos1: [p[0] - 1, p[1] + 1, p[2] - 1], pos2: [p[0] + 1, p[1] + 3, p[2] + 1],
+    texture: "square_particle", minLifeTime: 0.6, maxLifeTime: 1.4, minEmitPower: 1, maxEmitPower: 2,
+    minSize: 0.12, maxSize: 0.3, manualEmitCount: 60, gravity: [0, -9, 0],
+    colorGradients: [{ timeFraction: 0, minColor: [200, 20, 20, 1], maxColor: [255, 210, 60, 1] }],
+    velocityGradients: [{ timeFraction: 0, factor: 1, factor2: 1 }], blendMode: 1, hideDist: 90,
+  })
+}
+
+function abortMatch(message) {
+  sayAll(message, COL.gray)
+  refundBets(null, "試合中止のためベット返金")
+  resetToLobby()
+}
+
+function resetToLobby() {
+  const ctx = M.ctx
+  if (ctx) {
+    ctx.over = true
+    runHook(ctx.game, "cleanup", ctx)
+  }
+  discardNext()
+  M.phase = "LOBBY"
+  M.ctx = null
+  M.alive = []
+  M.out = []
+  M.round = 0
+  M.result = null
+  M.winner = null
+  M.countdownEnd = 0
+  M.betClosed = false
+  for (const pid in P) {
+    P[pid].mode = "lobby"
+    clearCenter(pid)
+    place(pid, "lobby")
+  }
+  refreshBetShop()
+  saveAll(true)
+}
+
+function tickMatch(now, ms) {
+  if (M.phase === "LOBBY") tickLobby(now)
+  else if (M.phase === "INTER") tickInter(now)
+  else if (M.phase === "PLAY") tickPlay(now, ms)
+  else if (M.phase === "WIN") tickWin(now)
+}
+
+// ---- 右側の情報表示 ----
+function updateHud(pid) {
+  const st = P[pid]
+  if (!st) return
+  const L = [txt("DEATH GAME\n", COL.red, 18, true)]
+  if (M.phase === "LOBBY") {
+    const n = Object.keys(P).length
+    if (READY.lobby === false) L.push(txt("ロビー未建築 (管理者: !buildlobby)\n", COL.gray, 13))
+    else L.push(txt("参加者 " + n + " / " + CFG.minPlayers + "人以上で開始\n", COL.white, 14))
+    if (M.countdownEnd) L.push(txt("開始まで " + Math.max(0, Math.ceil((M.countdownEnd - nowMs()) / 1000)) + " 秒\n", COL.gold, 14, true))
+  } else {
+    const c = M.ctx
+    const title = c && M.phase === "PLAY" ? (c.isFinal ? "最終戦  " : "第" + M.round + "ゲーム  ") + c.game.name
+      : M.phase === "WIN" ? "優勝者決定" : "インターバル"
+    L.push(txt(title + "\n", COL.gold, 15, true))
+    L.push(txt("ラウンド " + Math.min(M.round, M.maxRounds) + " / 最大 " + M.maxRounds + "\n", COL.white, 13))
+    L.push(txt("生存者 " + M.alive.length + " 人" + (c && c.category === "A" ? "  (残り" + c.target + "人で終了)" : "") + "\n", COL.white, 14))
+    if (c && c.status && M.phase === "PLAY") L.push(txt(c.status + "\n", COL.blue, 14))
+    const role = st.mode === "alive" ? ["生存中", COL.green] : st.mode === "waiting" ? ["ロビーで待機中", COL.gray] : ["観戦中", COL.red]
+    L.push(txt(role[0] + "\n", role[1], 14, true))
+    if (st.mode !== "alive") {
+      const bets = BETS.list.filter((b) => b.dbId === st.dbId && M.alive.indexOf(b.target) >= 0)
+      if (bets.length) {
+        const pay = bets.reduce((s, b) => s + Math.floor(b.amount * b.odds), 0)
+        L.push(txt("予想 " + bets[0].targetName + "  的中で " + pay + "\n", COL.gold, 13))
+      } else if (betOpen()) {
+        L.push(txt("ベット受付中 x" + currentOdds().toFixed(1) + "\n", COL.gold, 13))
+      }
+    }
+  }
+  L.push(txt("Coins " + st.save.c + "\n", COL.gold, 15, true))
+  L.push(txt("優勝 " + st.save.w + "  キル " + st.save.k + "  突破 " + st.save.r, COL.gray, 12))
+  setOpt(pid, "RightInfoText", L)
+}
+
+
+// ======================================================================
+//  12. テスト用ゲーム 3 種  (新しいゲームを追加する時の見本)
+// ======================================================================
+
+// 中心のまわりに円形に並べた開始位置へ全員を配置する
+function spawnCircle(ctx, pids, radius) {
+  const c = ctx.stage.center
+  pids.forEach((pid, i) => {
+    const a = (Math.PI * 2 * i) / Math.max(1, pids.length)
+    ctx.spawn(pid, [c[0] + Math.cos(a) * radius, c[1], c[2] + Math.sin(a) * radius], [-Math.cos(a), 0, -Math.sin(a)])
+  })
+}
+
+// 足場より depth だけ下に落ちた人を脱落にする。高い位置にいた人ほど長く残った扱い。
+function eliminateFallen(ctx, depth) {
+  const limit = ctx.stage.center[1] - depth
+  for (const pid of ctx.players()) {
+    const p = ctx.position(pid)
+    if (p && p[1] < limit) ctx.eliminate(pid, "落下", p[1])
+  }
+}
+
+// ---- GAMES_TYPE_A : ノックアウト ----
+// 円形の足場が外側から縮む。素手で押し合い、規定人数が落ちたら終了。
+const KNOCKOUT = { warnMs: 2000, stepMs: 5000, shrink: 2, minRadius: 3 }
+
+function discCells(stage, from, to) {
+  // 半径が from より大きく to 以下のマス
+  const c = floor3(stage.center)
+  const cells = []
+  for (let dx = -to; dx <= to; dx++) {
+    for (let dz = -to; dz <= to; dz++) {
+      const d = Math.sqrt(dx * dx + dz * dz)
+      if (d <= to + 0.4 && d > from + 0.4) cells.push([c[0] + dx, c[1] - 1, c[2] + dz])
+    }
+  }
+  return cells
+}
+
+function stageBounds(stage, half, up) {
+  const c = floor3(stage.center)
+  return [[c[0] - half, c[1] - 1, c[2] - half], [c[0] + half, c[1] + up, c[2] + half]]
+}
+
+GAMES_TYPE_A.push({
+  id: "knockout",
+  name: "ノックアウト",
+  category: "A",
+  stage: "knockout",
+  timeLimitSec: 90,
+  rule: (ctx) => "縮む足場で押し合い、残り" + ctx.target + "人になるまで落ちるな",
+
+  prepare(stage) {
+    const c = floor3(stage.center)
+    const b = stageBounds(stage, stage.radius, 4)
+    buildStage("knockout", [box(b[0], b[1], (x, y, z) => {
+      if (y !== c[1] - 1) return "Air"
+      const d = Math.sqrt((x - c[0]) * (x - c[0]) + (z - c[2]) * (z - c[2]))
+      if (d > stage.radius + 0.4) return "Air"
+      if (d < 1) return "Block of Gold"
+      return Math.floor(d) % 4 === 0 ? "Dark Red Stone" : "Black Concrete"
+    })])
+  },
+
+  init(ctx) {
+    ctx.data.radius = ctx.stage.radius
+    ctx.data.nextAt = KNOCKOUT.stepMs
+    ctx.data.warned = null
+    spawnCircle(ctx, ctx.players(), ctx.stage.radius * 0.6)
+    ctx.enableCombat(ctx.players(), "push")
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    const t = ctx.elapsed()
+    if (!d.warned && t >= d.nextAt) {
+      // 予告: 次に消える範囲を赤くする
+      const inner = d.radius > KNOCKOUT.minRadius ? d.radius - KNOCKOUT.shrink : -1
+      d.warned = { inner, cells: discCells(ctx.stage, inner, d.radius) }
+      ctx.setCells(d.warned.cells, "Red Concrete")
+      ctx.sound("beep", 0.5, 0.7)
+      ctx.announce("", inner < 0 ? "すべての足場が崩れる" : "赤い足場が崩れる", KNOCKOUT.warnMs, COL.red)
+    } else if (d.warned && t >= d.nextAt + KNOCKOUT.warnMs) {
+      ctx.setCells(d.warned.cells, "Air")
+      ctx.sound("cannonFire2", 0.4, 0.8)
+      d.radius = d.warned.inner
+      d.warned = null
+      d.nextAt = d.radius < 0 ? Infinity : t + KNOCKOUT.stepMs - KNOCKOUT.warnMs
+    }
+    ctx.setStatus("足場の半径 " + Math.max(0, d.radius))
+    eliminateFallen(ctx, 6)
+  },
+
+  onEliminate(ctx, pid, reason) { /* 脱落時の追加処理があればここに書く */ },
+
+  cleanup(ctx) {
+    const b = stageBounds(ctx.stage, ctx.stage.radius, 4)
+    clearStage("knockout", b[0], b[1])
+  },
+})
+
+// ---- GAMES_TYPE_B : カラーダッシュ ----
+// 指定された色以外の床が消える。最後のウェーブまで残った全員が突破。
+const DASH_COLORS = [
+  { name: "赤", block: "Red Concrete", color: "#ff4040" },
+  { name: "青", block: "Blue Concrete", color: "#5080ff" },
+  { name: "黄", block: "Yellow Concrete", color: "#ffe040" },
+  { name: "緑", block: "Lime Concrete", color: "#60e060" },
+  { name: "紫", block: "Purple Concrete", color: "#c060ff" },
+  { name: "白", block: "White Concrete", color: "#ffffff" },
+]
+const DASH = { waves: 7, firstMs: 5000, lastMs: 2600, dropMs: 2600, safeFirst: 9, safeLast: 3 }
+
+function dashBounds(stage) {
+  const size = stage.tiles * stage.tileSize
+  const c = floor3(stage.center)
+  const x0 = c[0] - size / 2
+  const z0 = c[2] - size / 2
+  return { x0, z0, size, y: c[1] - 1, top: c[1] + 4 }
+}
+
+// タイルの色を決めて床を張る。safe 番の色は必ず safeCount 枚以上ある。
+function dashLayout(stage, safe, safeCount) {
+  const total = stage.tiles * stage.tiles
+  const others = DASH_COLORS.map((_, i) => i).filter((i) => i !== safe)
+  const list = []
+  for (let i = 0; i < total; i++) list.push(i < safeCount ? safe : pickRandom(others))
+  return shuffled(list)
+}
+
+function dashPaint(stage, layout, blockOf) {
+  const b = dashBounds(stage)
+  layout.forEach((color, i) => {
+    const x = b.x0 + Math.floor(i / stage.tiles) * stage.tileSize
+    const z = b.z0 + (i % stage.tiles) * stage.tileSize
+    const block = blockOf(color)
+    if (block) call("setBlockRect", [x, b.y, z], [x + stage.tileSize - 1, b.y, z + stage.tileSize - 1], block)
+  })
+}
+
+GAMES_TYPE_B.push({
+  id: "color_dash",
+  name: "カラーダッシュ",
+  category: "B",
+  stage: "colorDash",
+  timeLimitSec: 90,
+  rule: "指定された色の床へ走れ。それ以外の床は消える",
+
+  prepare(stage) {
+    const b = dashBounds(stage)
+    buildStage("colorDash", [box([b.x0, b.y, b.z0], [b.x0 + b.size - 1, b.top, b.z0 + b.size - 1], (x, y, z) => {
+      if (y !== b.y) return "Air"
+      const i = Math.floor((x - b.x0) / stage.tileSize) + Math.floor((z - b.z0) / stage.tileSize)
+      return DASH_COLORS[i % DASH_COLORS.length].block
+    })])
+  },
+
+  init(ctx) {
+    ctx.data.wave = 0
+    ctx.data.step = "next"
+    ctx.data.at = 0
+    spawnCircle(ctx, ctx.players(), ctx.stage.tiles * ctx.stage.tileSize * 0.25)
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    const t = ctx.elapsed()
+    eliminateFallen(ctx, 6)
+    if (t < d.at) return
+    if (d.step === "next") {
+      if (d.wave >= DASH.waves) {
+        ctx.finish()
+        return
+      }
+      const f = d.wave / (DASH.waves - 1)
+      d.wave++
+      d.safe = Math.floor(Math.random() * DASH_COLORS.length)
+      d.layout = dashLayout(ctx.stage, d.safe, Math.round(DASH.safeFirst + (DASH.safeLast - DASH.safeFirst) * f))
+      dashPaint(ctx.stage, d.layout, (c) => DASH_COLORS[c].block)
+      const ms = Math.round(DASH.firstMs + (DASH.lastMs - DASH.firstMs) * f)
+      const color = DASH_COLORS[d.safe]
+      ctx.announce("「" + color.name + "」の床へ", "ウェーブ " + d.wave + " / " + DASH.waves, ms, color.color)
+      ctx.setStatus("指定色: " + color.name + "  (" + d.wave + " / " + DASH.waves + ")")
+      for (const pid of ctx.players()) ctx.give(pid, [[0, color.block, 1]])
+      ctx.sound("beep", 0.6, 1.3)
+      d.step = "drop"
+      d.at = t + ms
+    } else {
+      dashPaint(ctx.stage, d.layout, (c) => (c === d.safe ? null : "Air"))
+      ctx.sound("cannonFire3", 0.4, 0.9)
+      d.step = "next"
+      d.at = t + DASH.dropMs
+    }
+  },
+
+  onEliminate(ctx, pid, reason) {},
+
+  cleanup(ctx) {
+    const b = dashBounds(ctx.stage)
+    clearStage("colorDash", [b.x0, b.y, b.z0], [b.x0 + b.size - 1, b.top, b.z0 + b.size - 1])
+  },
+})
+
+// ---- GAMES_FINAL : 1 対 1 PvP ----
+const FINAL_KIT = [
+  [0, "Iron Sword"], [1, "Iron Bow"], [2, "Arrow", 16],
+  [46, "Iron Helmet"], [47, "Iron Chestplate"], [48, "Iron Gauntlets"], [49, "Iron Leggings"], [50, "Iron Boots"],
+]
+
+GAMES_FINAL.push({
+  id: "final_pvp",
+  name: "1対1 PvP",
+  category: "FINAL",
+  stage: "finalPvp",
+  timeLimitSec: 120,   // 時間切れは残り体力の多い方が勝ち
+  rule: "相手を倒した方が優勝",
+
+  prepare(stage) {
+    buildStage("finalPvp", octagonArena(stage.center, stage.radius, { window: "Glass" }))
+  },
+
+  init(ctx) {
+    const c = ctx.stage.center
+    ctx.players().forEach((pid, i) => {
+      const side = i % 2 ? 1 : -1
+      ctx.spawn(pid, [c[0] + side * 7, c[1], c[2]], [-side, 0, 0])
+      ctx.give(pid, FINAL_KIT)
+    })
+  },
+
+  tick(ctx) {
+    if (!ctx.data.fighting) {
+      ctx.data.fighting = true
+      ctx.enableCombat(ctx.players(), "damage")
+    }
+    ctx.setStatus("残り時間 " + Math.max(0, Math.ceil(120 - ctx.elapsed() / 1000)) + " 秒")
+    eliminateFallen(ctx, 6)
+  },
+
+  onEliminate(ctx, pid, reason) {},
+
+  cleanup(ctx) {
+    const b = stageBounds(ctx.stage, ctx.stage.radius, 5)
+    clearStage("finalPvp", b[0], b[1])
+  },
+})
+
+
+// ======================================================================
+//  13. コールバック
+// ======================================================================
+
+const BOOT = { done: false, n: 0 }
+
+function boot() {
+  if (BOOT.done) return
+  BOOT.done = true
+  // 途中で例外が起きても、ダメージや破壊が許可側に倒れないようにする
+  call("setCallbackValueFallback", "onPlayerDamagingOtherPlayer", "preventDamage")
+  call("setCallbackValueFallback", "onPlayerAttemptChangeBlock", "preventChange")
+  call("setJoinsWaitForAds", false)
+  setupShop()
+  checkRegistries()
+  syncPlayers()
+}
+
+function checkRegistries() {
+  const ids = {}
+  for (const r of REGISTRIES) {
+    for (const g of r[1]()) {
+      if (!g || !g.id || !g.name) logError("registry " + r[0], "id または name がないゲームがあります")
+      else if (ids[g.id]) logError("registry " + r[0], "id が重複しています: " + g.id)
+      else {
+        ids[g.id] = true
+        for (const hook of ["init", "tick", "onEliminate", "cleanup"]) {
+          if (typeof g[hook] !== "function") logError("registry " + r[0], g.id + " に " + hook + " がありません")
+        }
+        if (g.stage && !CFG.stages[g.stage]) logError("registry " + r[0], g.id + " のステージ座標が CFG.stages にありません")
+      }
+    }
+  }
+}
+
+function handleJoin(pid) {
+  if (P[pid]) return
+  const st = ensurePlayer(pid)
+  const base = {
+    canChange: false, canCraft: false, canPickUpItems: false, fallDamage: false, invincible: true,
+    maxHealth: 100, initialHealth: 100, autoRespawn: true, secsToRespawn: 1,
+  }
+  for (const k in base) setOpt(pid, k, base[k])
+  if (isAdmin(pid)) setOpt(pid, "canChange", true)
+  // 攻撃は戦闘グループに入った相手だけ許可する
+  call("setTargetedPlayerSettingForEveryone", pid, "canAttack", false, true)
+  call("setEveryoneSettingForPlayer", pid, "canAttack", false, true)
+  const inMatch = M.phase !== "LOBBY"
+  st.mode = inMatch ? "waiting" : "lobby"
+  place(pid, "lobby")
+  applyTitle(pid)
+  if (inMatch) {
+    say(pid, "試合が進行中です。[観戦エリアへ行く] か [ロビーで待つ] を選んでください", COL.gold)
+    later(1200, () => { if (P[pid] && P[pid].mode === "waiting") call("openShop", pid, false, "join") }, "join")
+  } else {
+    say(pid, "デスゲームサーバーへようこそ。" + CFG.minPlayers + "人以上集まると自動で始まります", COL.red)
+  }
+  if (READY.lobby === false && isAdmin(pid)) {
+    say(pid, "[BUILD] ロビーが未建築です。!buildlobby を実行してください", COL.gold)
+  }
+}
+
+function handleLeave(pid) {
+  const st = P[pid]
+  if (!st) return
+  st.dirty = true
+  savePlayer(st, true)
+  leaveCombat(pid)
+  delete P[pid]
+  const i = M.alive.indexOf(pid)
+  if (i >= 0 && M.phase !== "LOBBY" && M.phase !== "WIN") {
+    M.alive.splice(i, 1)
+    M.out.push({ pid, name: st.name, round: M.round })
+    sayAll("[退出] " + st.name + " が脱落扱いになりました   残り " + M.alive.length + " 人", COL.gray)
+    const ctx = M.ctx
+    if (M.phase === "PLAY" && ctx) {
+      ctx.outNames.push(st.name)
+      delete ctx.pending[pid]
+      runHook(ctx.game, "onEliminate", ctx, pid, "leave")
+      checkRoundEnd()
+    }
+    refreshBetShop()
+  }
+}
+
+// コールバックの取りこぼし対策。実際の参加者一覧と照合する。
+function syncPlayers() {
+  const ids = call("getPlayerIds")
+  if (!Array.isArray(ids)) return
+  for (const pid of ids) if (!P[pid]) handleJoin(pid)
+  for (const pid in P) if (ids.indexOf(pid) < 0) handleLeave(pid)
+}
+
+function onceASecond(now) {
+  syncPlayers()
+  checkReady(now)
+  guard("npc", ensureNpcs)
+  guard("rank", () => tickRank(now))
+  for (const pid in P) {
+    const st = P[pid]
+    if (!st.loaded) {
+      if (now >= st.loadRetryAt) loadSave(st)
+      continue
+    }
+    if (refreshMissionDay(st)) syncShop(pid)
+    savePlayer(st, false)
+    guard("hud", () => updateHud(pid))
+  }
+}
+
+tick = (ms) => {
+  guard("boot", boot)
+  const now = nowMs()
+  const n = ++BOOT.n
+  tickTimers(now)
+  guard("builder", tickBuilder)
+  if (n % 20 === 1) guard("second", () => onceASecond(now))
+  if (n % 4 === 0) guard("zones", () => tickZones(now))
+  guard("match", () => tickMatch(now, ms || 50))
+  if (n % 5 === 0) {
+    for (const pid in P) {
+      if (P[pid].centerUntil && now >= P[pid].centerUntil) clearCenter(pid)
+    }
+  }
+}
+
+onPlayerJoin = (pid) => {
+  guard("join", () => {
+    boot()
+    handleJoin(pid)
+  })
+}
+
+onPlayerLeave = (pid) => {
+  guard("leave", () => handleLeave(pid))
+}
+
+onRespawnRequest = (pid) => guard("respawn", () => {
+  const st = P[pid]
+  if (!st) return CFG.lobbyPos
+  if (st.zone === "pvp") {
+    later(50, () => { if (P[pid] && P[pid].zone === "pvp") place(pid, "pvp") }, "arena")
+  }
+  if (st.zone === "stage") {
+    const s = M.ctx && M.ctx.spawnOf[pid]
+    return s ? s[0] : CFG.spectatorLobbyPos
+  }
+  return zoneSpawn(pid, st.zone)[0]
+}, CFG.lobbyPos)
+
+onPlayerDamagingOtherPlayer = (attacker, victim) => guard("damage", () => judgeDamage(attacker, victim), "preventDamage")
+
+// 死亡画面を出さず、その場で脱落またはリスポーンにする
+onAttemptKillPlayer = (pid, attacker) => guard("death", () => {
+  if (!P[pid]) return undefined
+  handleDeath(pid, attacker)
+  healFull(pid)
+  return "preventDeath"
+})
+
+// 念のため、通常の死亡として届いた場合も同じ処理へ合流させる
+onPlayerKilledOtherPlayer = (attacker, victim) => guard("killed", () => {
+  handleDeath(victim, attacker)
+  return "keepInventory"
+}, "keepInventory")
+
+onPlayerAttemptChangeBlock = (pid) => guard("change", () => {
+  const st = P[pid]
+  return st && st.mode === "lobby" && isAdmin(pid) ? undefined : "preventChange"
+}, "preventChange")
+
+onPlayerDropItem = () => "preventDrop"
+
+onWorldAttemptSpawnMob = () => "preventSpawn"
+
+onPlayerBoughtShopItem = (pid, category, key, item, userInput) => {
+  guard("shop", () => onShop(pid, category, key, userInput))
+}
+
+onPlayerPressedButton = (pid, buttonId) => {
+  guard("button", () => {
+    const st = P[pid]
+    if (!st || st.mode === "alive") return
+    if (buttonId === "dg_shop") call("openShop", pid, false, st.mode === "lobby" ? "titles" : "bet")
+    else if (buttonId === "dg_deck") goDeck(pid)
+  })
+}
+
+onPlayerAltAction = (pid, x, y, z, block, targetEId) => {
+  if (!targetEId) return
+  guard("npcUse", () => {
+    const st = P[pid]
+    const npc = NPCS.find((n) => ENT[n.id] === targetEId)
+    const now = nowMs()
+    if (!st || !npc || now - st.npcAt < 500) return   // 長押しの連続発火を防ぐ
+    st.npcAt = now
+    call("openShop", pid, false, npc.open)
+  })
+}
+
+const COMMANDS = {
+  "!buildlobby": (pid) => startLobbyBuild(pid),
+  "!start": (pid) => {
+    if (M.phase !== "LOBBY") return say(pid, "すでに試合中です", COL.gray)
+    if (READY.lobby !== true || BUILDER.lobby) return say(pid, "先に !buildlobby で建築を完了してください", COL.gray)
+    if (Object.keys(P).length < 2) return say(pid, "開始には 2 人以上必要です", COL.gray)
+    startMatch()
+  },
+  "!stop": (pid) => {
+    if (M.phase === "LOBBY") return say(pid, "試合は行われていません", COL.gray)
+    abortMatch("管理者が試合を中止しました")
+  },
+  "!errors": (pid) => {
+    if (!ERR.list.length) return say(pid, "エラーはありません", COL.green)
+    for (const m of ERR.list.slice(-10)) say(pid, m + "  (x" + ERR.seen[m] + ")", COL.gray)
+  },
+}
+
+onPlayerChat = (pid, message) => guard("chat", () => {
+  const st = P[pid]
+  const word = String(message || "").trim().toLowerCase()
+  if (word === "!myid" && st) {
+    say(pid, "あなたの ID: " + st.dbId, COL.gray)
+    return false
+  }
+  if (Object.prototype.hasOwnProperty.call(COMMANDS, word)) {
+    if (isAdmin(pid)) COMMANDS[word](pid)
+    else say(pid, "このコマンドは管理者だけが使えます", COL.gray)
+    return false
+  }
+  const t = st && byId(TITLES, st.save.e)
+  return t ? [{ str: "[" + t.name + "] ", style: { color: t.color } }] : undefined
+})
+
+doPeriodicSave = () => {
+  guard("periodicSave", () => saveAll(true))
+}
+
+onClose = () => {
+  guard("close", () => saveAll(true))
+}
