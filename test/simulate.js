@@ -25,6 +25,7 @@ class Sim {
     this.alwaysLoaded = opts.alwaysLoaded !== false
     this.players = {}
     this.ents = {}
+    this.songLog = []
     this.nextEnt = 1
     this.shop = {}
     this.over = {}
@@ -104,6 +105,8 @@ class Sim {
       setClientOption: (id, k, v) => {
         need(set.clientOptions.has(k), "clientOption " + k)
         if (/^(middleText|RightInfo)/.test(k)) s.styled(v)
+        if (k === "music") { need(v === null || set.songs.has(v), "song " + v); s.songLog.push([id, v]) }
+        if (/Colour/.test(k)) need(v === null || /^#[0-9a-f]{6}$/.test(v), "colour " + v)
         if (k === "customButtons") for (const b of v) { need(set.faIcons.has(b.icon) || set.blocks.has(b.icon), "button icon " + b.icon); need(/^(Key[A-Z]|Digit\d|Space)$/.test(b.keycode), "keycode") }
         s.pl(id).opt[k] = v
       },
@@ -178,7 +181,7 @@ class Sim {
         return id
       },
       deleteMeshEntity: (id) => delete s.ents[id],
-      setEntityRotation: (id, x, y, z) => { need(num(x, y, z), "rot"); s.ents[id].yaw = y },
+      setEntityRotation: (id, x, y, z) => { need(num(x, y, z), "rotation"); if (s.ents[id]) s.ents[id].yaw = y; else s.pl(id) },
       getEntitiesInRect: (a, b) => {
         const hit = (e) => e.pos.every((v, i) => v >= a[i] && v <= b[i])
         return Object.keys(s.ents).filter((i) => hit(s.ents[i])).concat(Object.keys(s.players).filter((i) => hit(s.players[i])))
@@ -1325,7 +1328,7 @@ test("部屋は選ばれたゲームの分だけ、その場で自動生成さ�
     s.until(() => s.ev("M.phase") === "PLAY", 90)
     const c = s.ev("M.ctx")
     assert.strictEqual(c.game.id, ids[key])
-    assert.strictEqual(s.ev("roomFlag")(key), "done")
+    assert.strictEqual(s.ev("roomFlag")(key), s.ev("ROOM_DONE"))
     const T = s.ev("ROOM_TEMPLATES")
     const A = s.ev("CFG").arenas
     if (key !== "colorDash") for (const r of T[key](A[key])) for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) {
@@ -1346,10 +1349,10 @@ test("自動生成だけで 1 周でき、作りかけや壊れた部屋は次�
     s.until(() => s.ev("M.phase") === "WIN", 1500)
     s.until(() => s.ev("M.phase") === "LOBBY", 20)
     assert.deepStrictEqual([i, ...new Set(s.chat.map((c) => c[1]).filter((t) => /抽選をやり直します/.test(t)))], [i])
-    assert.strictEqual(s.ev("roomFlag('finalPvp')"), "done")
+    assert.strictEqual(s.ev("roomFlag('finalPvp')"), s.ev("ROOM_DONE"))
     assert.deepStrictEqual([...s.errors()], [])
   }
-  const lobbyDb = { dg_rooms_v1: JSON.stringify({ bomb: "building", pvp: "done" }) }
+  const lobbyDb = { dg_rooms_v1: JSON.stringify({ bomb: "building", pvp: BASE.ev("ROOM_DONE") }) }
   const s = fresh({ lobbyDb })
   const A = s.ev("CFG").arenas
   s.world.delete(s.key(A.bomb.center[0] + 15, 102, A.bomb.center[2]))         // 作りかけの壁
@@ -1357,6 +1360,75 @@ test("自動生成だけで 1 周でき、作りかけや壊れた部屋は次�
   s.ev("generateRoom('bomb'); generateRoom('pvp')")
   s.step(80)
   for (const [k, v] of BASE.world) assert.strictEqual(s.world.get(k), v, k)
+})
+
+test("雰囲気: 全ゲームに専用の空の色と BGM があり、部屋にいる間だけ変わる。復活しても曲は途切れない", () => {
+  const C = BASE.ev("CFG")
+  const all = [...BASE.ev("[].concat(GAMES_TYPE_A, GAMES_TYPE_B, GAMES_TEAM_2, GAMES_TEAM_4, GAMES_FINAL)")]
+  assert.deepStrictEqual(all.map((g) => g.arena).sort(), Object.keys(C.moods).sort())
+  assert.strictEqual(new Set(all.map((g) => C.moods[g.arena].music)).size, 17, "曲が重複")
+  assert.strictEqual(new Set(all.map((g) => C.moods[g.arena].sky)).size, 17, "空の色が重複")
+  for (const id of ["auto_maze", "capture_the_flag", "team_pvp"]) {
+    const s = fresh()
+    fill(s, 6)
+    s.until(() => s.ev("M.phase") === "INTER", 60)
+    assert.strictEqual(s.players.p1.opt.music, undefined, "ロビーでは何も変えない")
+    s.ev(`M.forced = "${id}"; chooseNext()`)
+    s.until(() => s.ev("M.phase") === "PLAY", 40)
+    const c = s.ev("M.ctx")
+    const m = C.moods[c.game.arena]
+    const now = (p) => { const o = s.players[p].opt; return [o.music, o.fogColourOverride, o.fogOnSkybox, o.fogBlockDistanceOverride || null, o.skyLightColourOverride || null] }
+    for (const p in s.players) assert.deepStrictEqual(now(p), [m.music, m.sky, true, m.fog || null, m.light || null])
+    s.step(80)
+    if (c.teams) {
+      const [a] = c.teams[0]
+      const [b] = c.teams[1]
+      s.songLog.length = 0
+      kill(s, a, b)
+      s.step(3)
+      if (id === "team_pvp") assert.deepStrictEqual(now(b), [null, null, false, null, null], "観戦デッキでは元の空")
+      else { s.step(70); assert.strictEqual(s.songLog.length, 0, "復活で曲が始めからになった"); assert.strictEqual(now(b)[0], m.music) }
+    }
+    s.until(() => s.ev("M.phase") !== "PLAY", 200)
+    s.step(5)
+    for (const p in s.players) assert.deepStrictEqual(now(p), [null, null, false, null, null], "元の空と無音に戻る")
+    clean(s)
+  }
+})
+
+test("前の見た目で自動生成された部屋は、次に選ばれた時に建て直される。自作の部屋はそのまま", () => {
+  for (const mine of [false, true]) {
+    const s = fresh({ lobbyDb: { dg_rooms_v1: JSON.stringify(mine ? {} : { pvp: "done" }) } })
+    const a = s.ev("CFG").arenas.pvp
+    for (const [k] of [...s.world]) { const [x, y, z] = k.split(",").map(Number); if (Math.abs(x + 0.5 - a.center[0]) <= a.half && Math.abs(z + 0.5 - a.center[2]) <= a.half && y >= 99 && y < 110) s.world.set(k, "Obsidian") }
+    startGame(s, "pvp_survival", 6)
+    if (mine) assert.strictEqual(s.block(a.center[0], 99, a.center[2]), "Obsidian")
+    else {
+      for (const [k, v] of BASE.world) if (s.world.get(k) !== v) assert.fail("新しい見た目になっていない " + k)
+      assert.strictEqual(s.ev("roomFlag('pvp')"), s.ev("ROOM_DONE"))
+    }
+    clean(s)
+  }
+})
+
+test("部屋のテーマ: 床の動くマスや目印を隠さず、溶岩と雲海は落下判定より下にある", () => {
+  const s = BASE
+  const C = s.ev("CFG").arenas
+  for (const k of ["parkourRace", "finalParkour", "tntRun"]) {
+    const deep = [...s.ev("ROOM_TEMPLATES")[k](C[k])].filter((r) => r.max[1] < C[k].fallY)
+    assert.strictEqual(deep.length, 1, k)
+    assert.ok(deep[0].max[1] + 1 < C[k].fallY, k + " の景色に着地できてしまう")
+  }
+  assert.ok(s.ev("lavaPit")(C.knockout)[0].max[1] + 1 < C.knockout.fallY)
+  // ノックアウトの柱には、床の端から届かない
+  for (const r of [...s.ev("lavaPit")(C.knockout)].slice(1)) {
+    const dx = Math.min(...[r.min[0], r.max[0] + 1].map((x) => Math.abs(x - C.knockout.center[0])))
+    const dz = Math.min(...[r.min[2], r.max[2] + 1].map((z) => Math.abs(z - C.knockout.center[2])))
+    assert.ok(Math.hypot(dx, dz) - C.knockout.radius >= 5)
+  }
+  // カラーダッシュの壁は床のすぐ外から垂直で、途中に足場がない
+  const b = s.ev("dashBounds")(C.colorDash)
+  for (let u = -1; u <= b.size; u++) for (const [x, z] of [[-1, u], [b.size, u], [u, -1], [u, b.size]]) for (let y = 0; y <= 8; y++) assert.notStrictEqual(s.block(b.x0 + x, b.y + y, b.z0 + z), "Air")
 })
 
 test("自作の部屋: そろっていれば触らず使い、床が足りなければ抽選から外す", () => {
@@ -1424,7 +1496,8 @@ test("!buildrooms は未読み込みチャンクでも全部屋を完成させ�
   s.until(() => s.chat.some((c) => /部屋の建築が完了/.test(c[1])), 200, "部屋の建築")
   const extra = [...BASE.world].filter(([k, v]) => s.world.get(k) !== v)
   const ring = s.ev("ringCells(CFG.arenas.knockout, -1, 13)").length
-  assert.strictEqual(extra.length, ring, "ノックアウトの床以外は同じ")
+  const pit = [...s.ev("lavaPit(CFG.arenas.knockout)")].reduce((n, r) => n + [0, 1, 2].reduce((v, i) => v * (r.max[i] - r.min[i] + 1), 1), 0)
+  assert.strictEqual(extra.length, ring + pit, "ノックアウトの床と景色 (試合の時に作る) 以外は同じ")
   assert.deepStrictEqual([...s.errors()], [])
 })
 
@@ -1442,7 +1515,7 @@ test("高速生成: ロビーにいる間に全種類の部屋が 1 秒以内で
     const key = s.ev("M.next.game.arena")
     s.alwaysLoaded = true
     for (const r of s.ev("ROOM_TEMPLATES")[key](s.ev("CFG").arenas[key])) for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) {
-      if (key === "colorDash") assert.ok(/Concrete/.test(s.block(x, y, z)))      // 床の色は開始時にランダム
+      if (key === "colorDash" && y === r.max[1] && y === r.min[1]) assert.ok(/Concrete/.test(s.block(x, y, z)))      // 床の色は開始時にランダム
       else if (r.at(x, y, z)) assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key)
     }
     s.alwaysLoaded = alwaysLoaded
@@ -1534,6 +1607,23 @@ test("だるまさんがころんだ: 信号の長さ、0.4 秒の猶予、0.3 �
     assert.strictEqual(q.ev("M.phase"), "INTER")
     assert.strictEqual([...q.ev("M.alive")].sort().join(), all ? "p1,p2,p3,p4,p5" : "p4,p5")
   }
+})
+
+test("だるまさんがころんだの人形: 緑では背を向け、赤でコース側へ振り返り、終わると消える", () => {
+  const s = fresh()
+  const c = startGame(s, "red_light_green_light", 4)
+  const doll = () => Object.values(s.ents).filter((e) => e.type === "Person" && Math.abs(e.pos[0] - c.arena.goal[0] - 5) < 0.1)
+  for (const [light, yaw] of [["green", Math.PI / 2], ["red", -Math.PI / 2], ["green", Math.PI / 2]]) {
+    s.until(() => c.data.light === light, 8)
+    s.step(1)
+    assert.strictEqual(doll().length, 1)
+    assert.strictEqual(doll()[0].yaw, yaw, light)
+  }
+  for (const p in s.players) s.players[p].pos = c.arena.goal.slice()
+  s.step(3)
+  assert.strictEqual(s.ev("M.phase"), "INTER")
+  assert.strictEqual(doll().length, 0)
+  clean(s)
 })
 
 test("カラーダッシュ: 5 ラウンド、猶予 4.0 -> 2.0 秒、指定色以外が消滅、3 秒後に再生成", () => {

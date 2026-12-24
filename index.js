@@ -119,7 +119,7 @@ const CFG = {
   // !buildrooms で全部屋を先に建てておくこともできる。!rooms で建築状況を確認できる。
   // 自作の部屋で開始地点などの床が足りない時は、安全のためそのゲームを抽選から外す。
   arenas: {
-    // [bomb] 爆弾ゲーム : 障害物のある広い部屋
+    // [bomb] 爆弾ゲーム : 火薬倉庫 (障害物のある広い部屋)
     //   目安 31 x 31、実座標 x -15〜15 / z 95〜125 / 床 y 99
     bomb: {
       name: "爆弾ゲーム",
@@ -130,8 +130,8 @@ const CFG = {
       ],
       fallY: yAt(-6),                      // これより下に落ちた人は開始位置へ戻す
     },
-    // [parkourRace] 横型アスレチックレース : +x 方向へ進む
-    //   目安 100 x 15、実座標 x -50〜50 / z 143〜157
+    // [parkourRace] 横型アスレチックレース : 空に浮かぶ草の島を +x 方向へ進む
+    //   実座標 x -50〜50 / z 143〜157 (y 89 の雲海は x -54〜53 / z 141〜159)
     //   スタート (-47.5, 100, 150.5) / CP (-25.5, 101) (-2.5, 102) (21.5, 103) / ゴール (47.5, 104, 150.5)
     parkourRace: {
       name: "横型アスレチックレース",
@@ -142,7 +142,7 @@ const CFG = {
       fallY: yAt(-5),                      // これより下に落ちたら直前の CP へ戻す
     },
     // [knockout] ノックアウト : 半径 13 の円形の床 (床は自動生成。部屋を作るなら床の高さ y 99 を空けておく)
-    //   実座標 x -13〜13 / z 47〜73 / 床 y 99
+    //   実座標 x -13〜13 / z 47〜73 / 床 y 99。まわりの景色 (y 89 の溶岩と四隅の柱) は x -17〜17 / z 43〜77
     knockout: {
       name: "ノックアウト", auto: true,
       center: at(0.5, 0, 60.5), radius: 13,
@@ -156,7 +156,7 @@ const CFG = {
       corner: at(35, 0, 100), size: 21, height: 3,           // size は奇数
       fallY: yAt(-6),
     },
-    // [pvp] PvPサバイバル : 遮蔽物のある闘技場
+    // [pvp] PvPサバイバル : 砂岩のコロッセオ
     //   目安 35 x 35、実座標 x -63〜-29 / z 93〜127 / 床 y 99
     pvp: {
       name: "PvPサバイバル",
@@ -169,13 +169,13 @@ const CFG = {
       fallY: yAt(-6),
     },
     // [colorDash] カラーダッシュ : 28 x 28 の平らな床 (床の色はゲーム中に塗り替わる)
-    //   実座標 x -54〜-27 / z 46〜73 / 床 y 99 (床の色は開始時とラウンドごとに自動で塗り替える)
+    //   実座標 x -54〜-27 / z 46〜73 / 床 y 99。すぐ外側を光る壁で囲む (床の色は開始時とラウンドごとに自動で塗り替える)
     colorDash: {
       name: "カラーダッシュ",
       center: at(-39.5, 0, 60.5), tiles: 7, tileSize: 4,
       fallY: yAt(-6),
     },
-    // [redLight] だるまさんがころんだ : +x 方向へ進む直線コース
+    // [redLight] だるまさんがころんだ : 校庭のような直線コース。+x 方向へ進む
     //   実座標 x -40〜40 / z -42〜-26 / 床 y 99。スタート (-36.5, 100, -33.5) / ゴールライン x 33 (これより先が安全)
     redLight: {
       name: "だるまさんがころんだ",
@@ -197,7 +197,7 @@ const CFG = {
       center: at(-60.5, 12, -60.5), half: 14, layers: 3, layerGap: 6,
       fallY: yAt(-5),
     },
-    // [laser] レーザー回避 : 壁に囲まれた四角い部屋 (レーザーが動く範囲は中心から 14 マス)
+    // [laser] レーザー回避 : 近未来の研究所 (レーザーが動く範囲は中心から 14 マス)
     //   実座標 x 45〜75 / z -76〜-46 / 床 y 99
     laser: {
       name: "レーザー回避",
@@ -213,7 +213,7 @@ const CFG = {
       fallY: yAt(-6),
     },
     // [finalParkour] 最終戦 1対1 アスレチックレース : +x 方向へ進む同じ形の 2 レーン
-    //   実座標 x -40〜42 / z 21〜39。lanes は中心線 (z 30.5) から各レーンまでの z のずれ
+    //   実座標 x -40〜42 / z 21〜39 (y 89 の雲海は x -43〜44 / z 19〜41)。lanes は中心線 (z 30.5) から各レーンまでの z のずれ
     //   スタート (-37.5, 100) / CP (-14.5, 102) (13.5, 104) / ゴール (39.5, 104) の金ブロック
     finalParkour: {
       name: "最終戦アスレチック", lanes: [-6, 6],
@@ -233,7 +233,7 @@ const CFG = {
       spawns: [at(-8.5, 0, -82.5), at(9.5, 0, -82.5)],
       fallY: yAt(-6),
     },
-    // [ctf] キャプチャー・ザ・フラッグ : 左右対称。flags は旗の足元
+    // [ctf] キャプチャー・ザ・フラッグ : 向かい合う 2 つの城と野原。左右対称。flags は旗の足元
     //   実座標 x -30〜30 / z -124〜-98 / 床 y 99。赤旗 (-25.5, 100, -110.5) / 青旗 (26.5, 100, -110.5)
     ctf: {
       name: "キャプチャー・ザ・フラッグ",
@@ -243,7 +243,7 @@ const CFG = {
       touch: 1.9,                          // 旗に触れたと判定する水平距離
       fallY: yAt(-6),
     },
-    // [teamPvp] チームPvP : 遮蔽物と通路のある左右対称の闘技場
+    // [teamPvp] チームPvP : 夜の工場跡。コンテナと木箱で通路を作った左右対称の部屋
     //   実座標 x -111〜-71 / z -20〜20 / 床 y 99
     teamPvp: {
       name: "チームPvP",
@@ -281,6 +281,28 @@ const CFG = {
   tntRun: { breakMs: 500, startMs: 1000 },                             // 踏んでから消えるまで / START! から消え始めるまで
   // レーザー: 体力 / 1 回のダメージ / 無敵時間 / 速さ (マス毎秒) と出現間隔は [開始時, 終了時]
   laser: { hp: 100, damage: 25, invulnMs: 600, speed: [6, 10], everyMs: [3200, 1500], warnMs: 1200, block: "Red Neon", warnBlock: "Orange Neon" },
+
+  // ---- 部屋ごとの雰囲気 ----
+  // sky = 空と遠くの霧の色 / light = 日差しの色 / fog = 霧で見えなくなる距離 (ブロック) / music = BGM (公式の曲名)。不要な項目は消してよい
+  moods: {
+    bomb: { sky: "#33200f", light: "#ffdcb0", music: "Enemy Marked" },                                              // 火薬倉庫
+    parkourRace: { sky: "#a9dcff", music: "raise-the-sails-152124" },                                               // 青空の浮島
+    knockout: { sky: "#451207", light: "#ffc09a", music: "Molten Rift" },                                           // 溶岩の処刑台
+    maze: { sky: "#2a3a2c", light: "#b5cbb0", fog: 26, music: "Shuffling Crypt" },                                  // 霧の古代遺跡
+    pvp: { sky: "#e3bd80", light: "#ffeac4", music: "Epic1" },                                                      // 砂岩のコロッセオ
+    colorDash: { sky: "#1a0533", music: "Juhani Junkala [Retro Game Music Pack] Level 2" },                         // ネオンのディスコ
+    redLight: { sky: "#a8dcff", music: "Mojo Productions - The Sneaky" },                                           // 校庭
+    ox: { sky: "#2a0f3d", music: "Mojo Productions - Sneaky Jazz" },                                                // クイズ番組のスタジオ
+    tntRun: { sky: "#40120a", light: "#ffd0a8", music: "Wild Infernos" },                                           // 火薬の塔
+    laser: { sky: "#04141c", light: "#c4f0ff", music: "LonePeakMusic-Highway-1" },                                  // 近未来の研究所
+    finalPvp: { sky: "#2a0508", light: "#ffdcae", music: "Epic2" },                                                 // 金と真紅の決戦場
+    finalParkour: { sky: "#ff9f6e", light: "#ffe0c4", music: "the-epic-adventure-131399" },                         // 夕焼けの天空神殿
+    tugOfWar: { sky: "#b8e2ff", music: "happy" },                                                                   // 運動会
+    ctf: { sky: "#bfe4ff", music: "corsairs-studiokolomna-main-version-23542-02-33" },                              // 2 つの城と野原
+    teamPvp: { sky: "#2b3038", light: "#d3dbe6", music: "battle-ship-111902" },                                     // 夜の工場跡
+    coreDefense: { sky: "#141c26", light: "#dbe8ff", music: "Tower of Doom" },                                      // 地下の鉱山
+    koth: { sky: "#38214f", light: "#ffeccb", music: "Heroic-Demise-New" },                                         // 王の広間
+  },
 
   // ---- チーム戦の数値 ----
   team: { respawnSec: 3, protectMs: 1500 },                            // 復活までの秒数 / 復活直後の無敵時間
@@ -836,6 +858,19 @@ function setMoveLock(pid, on) {
 
 // ゲーム中だけ変えるクライアントオプション。place() でエリアを移す時に必ずここの値へ戻す。
 const GAME_OPTS = { healthRegenAmount: 0.05, cameraTint: null, canChange: (pid) => isAdmin(pid) }
+
+// 部屋の雰囲気 (CFG.moods)。key が空なら元の空と無音に戻す
+const MOOD_OPTS = { music: null, fogColourOverride: null, fogOnSkybox: false, fogBlockDistanceOverride: null, skyLightColourOverride: null }
+
+function applyMood(pid, key) {
+  const st = P[pid]
+  const m = CFG.moods[key] || {}
+  const want = { music: m.music, fogColourOverride: m.sky, fogOnSkybox: !!m.sky, fogBlockDistanceOverride: m.fog, skyLightColourOverride: m.light }
+  for (const k in MOOD_OPTS) {
+    const v = want[k] === undefined ? MOOD_OPTS[k] : want[k]
+    if (st && (st.opt[k] !== undefined || v !== MOOD_OPTS[k])) setOpt(pid, k, v)
+  }
+}
 
 function resetGameOpts(pid) {
   const st = P[pid]
@@ -1543,14 +1578,16 @@ function startRoomBuild(pid, only) {
 // 抽選で選ばれたゲームの部屋を 1 つだけ建てる。もう完成している部屋なら何もしない。
 function generateRoom(key) {
   if (!ROOM_TEMPLATES[key] || isBuilding("room:" + key)) return
-  if (refreshRoom(key) === true && roomFlag(key) !== "building") return
+  if (refreshRoom(key) === true && (roomFlag(key) === "" || roomFlag(key) === ROOM_DONE)) return
   enqueueBuild("room:" + key, ROOM_TEMPLATES[key](CFG.arenas[key]), {
     plan: roomPlan(key), label: CFG.arenas[key].name + "の部屋", priority: 110, precheck: roomCheck(key, false), onDone: () => roomBuilt(key),
   })
 }
 
-// 自動生成した部屋の記録。"building" 建築中 / "done" 完成。記録の無い部屋は自作とみなす。
+// 自動生成した部屋の記録。"building" 建築中 / ROOM_DONE 完成。記録の無い部屋は自作とみなす。
+// 記録が今の ROOM_DONE と違う部屋 (前の見た目で建てた部屋) は、次に選ばれた時に建て直す。
 const ROOM_KEY = "dg_rooms_v1"
+const ROOM_DONE = "done2"
 let ROOM_FLAGS = null
 
 function roomFlags() {
@@ -1568,7 +1605,7 @@ function setRoomFlag(key, value) {
 }
 
 function roomBuilt(key) {
-  if (roomFlag(key) === "building") setRoomFlag(key, "done")
+  if (roomFlag(key) === "building") setRoomFlag(key, ROOM_DONE)
   refreshRoom(key)
 }
 
@@ -1587,7 +1624,7 @@ function roomCheck(key, force) {
       if (b !== "Air") found++
     }
     const flag = roomFlag(key)
-    const broken = flag === "building" || (flag === "done" && found < spots.length)
+    const broken = flag !== "" && (flag !== ROOM_DONE || found < spots.length)
     if (!force && found > 0 && !broken) return "skip"
     setRoomFlag(key, "building")
     return "go"
@@ -1759,6 +1796,9 @@ function parkourRegions() {
 
 // ---- (4) 闘技場 : 21 x 21 の八角形 (脱落者用と最終戦で共用) ----
 function octagonArena(center3, radius, opts) {
+  const look = {
+    light: "Gray Concrete", ring: "Red Concrete", diagonal: "Dark Red Stone", pillar: "Obsidian", lamp: "Red Neon", step: "Dark Red Brick", wall: "Darkstone Bricks", ...opts,
+  }
   const c = floor3(center3)
   const fy = c[1] - 1
   const cut = Math.floor(radius * 1.4)
@@ -1781,18 +1821,18 @@ function octagonArena(center3, radius, opts) {
       if (edge) return "Obsidian"
       const r = Math.max(ax, az)
       if (r <= 1) return r === 0 ? "Block of Gold" : "Red Concrete"
-      if (ax === az) return "Dark Red Stone"
-      if (r === 6) return "Red Concrete"
-      return (ax + az) % 2 === 0 ? "Black Concrete" : "Gray Concrete"
+      if (ax === az) return look.diagonal
+      if (r === 6) return look.ring
+      return (ax + az) % 2 === 0 ? "Black Concrete" : look.light
     }
     if (edge) {                                   // 高い外壁と観戦用のガラス窓
-      if (dy <= 2) return "Darkstone Bricks"
+      if (dy <= 2) return look.wall
       if (dy === 6) return (ax + az) % 3 === 0 ? "Beacon" : "Obsidian"
       if (dy === 5) return "Block of Gold"
-      return opts.window
+      return look.window
     }
-    if (ax === 4 && az === 4 && dy <= 3) return dy === 3 ? "Red Neon" : "Obsidian"   // 柱 4 本
-    if (az === 4 && ax <= 1 && dy === 1) return "Dark Red Brick"                      // 段差 2 か所
+    if (ax === 4 && az === 4 && dy <= 3) return dy === 3 ? look.lamp : look.pillar   // 柱 4 本
+    if (az === 4 && ax <= 1 && dy === 1) return look.step                      // 段差 2 か所
     return "Air"
   })]
 }
@@ -1882,29 +1922,68 @@ function listRooms(pid) {
 }
 
 // ---- 部屋の設計図  CFG.arenas の座標に合わせて建てる ----
-// 壁に囲まれた四角い部屋。inner(ax, az, dy) は床より上の障害物で、ax / az は中心からの距離。
-function walledRoom(a, inner) {
+// ---- 部屋の見た目 ----
+// 部屋はゲームごとにテーマを決めて作る。空の色と BGM は CFG.moods。
+// 見た目を変えた時は ROOM_DONE の数字を増やすと、前の見た目で自動生成された部屋が次に選ばれた時に建て直される。
+
+// 位置だけで決まる 0 〜 n-1 の値。石のまだら模様などに使う (毎回同じ結果になる)
+function grain(x, y, z, n) {
+  const v = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453
+  return Math.floor((v - Math.floor(v)) * n)
+}
+
+const hazard = (n) => (((n % 4) + 4) % 4 < 2 ? "Yellow Concrete" : "Black Concrete")      // 黄と黒の警戒模様
+const wave = (x, z) => Math.sin(x * 0.55) + Math.cos(z * 0.6) + Math.sin((x + z) * 0.35)   // なだらかな濃淡 (-3 〜 3)
+const cornerTeam = (dx, dz) => (dx < 0 ? (dz < 0 ? 0 : 3) : dz < 0 ? 2 : 1)                // 四隅のどのチームの側か
+
+// 落ちた先に見える溶岩の池。落下判定より下に置くので、触れることはない
+function lavaPool(center, half, y) {
+  const c = floor3(center)
+  return box([c[0] - half, y, c[2] - half], [c[0] + half, y, c[2] + half], (x, _, z) => {
+    const v = wave(x, z)
+    return v > 1.2 ? "Yellow Neon" : v > 0 ? "Orange Neon" : v > -1.2 ? "Orange Concrete" : "Dark Red Stone"
+  })
+}
+
+// 落ちた先に見える雲海 (同じく触れることはない)
+function cloudSea(min, max, bright, shade) {
+  return box(min, max, (x, _, z) => {
+    const v = wave(x * 0.6, z * 0.7)
+    return v > 1 ? bright : v > 0.3 ? shade : null
+  })
+}
+
+// 浮島の足場。表面の下に、ひと回り小さい土台を付ける
+function floatingPlatform(pos, half, top, under) {
+  const list = [platform(pos, half, top)]
+  for (let i = 1; i <= Math.min(2, half + 1); i++) list.push(platform(add3(pos, 0, -i, 0), Math.max(0, half - i), () => under))
+  return list
+}
+
+// ゴールの四隅の柱
+function goalPillars(pos, block, lamp) {
+  const c = floor3(pos)
+  return [-2, 2].reduce((list, i) => list.concat([-2, 2].map((j) =>
+    box([c[0] + i, c[1], c[2] + j], [c[0] + i, c[1] + 3, c[2] + j], (x, y) => (y === c[1] + 3 ? lamp : block)))), [])
+}
+
+// 壁に囲まれた部屋。中心からの位置で見た目を決める (dx, dz = ずれ / ax, az = その絶対値 / dy = 床が 0)
+//   edge 壁の下の床 / floor(ax, az, dx, dz) 床 / wall(u, dy, dx, dz) 壁 (u = 壁に沿った、中央からの距離) / inner(ax, az, dy, dx, dz) 中の物
+function themedRoom(a, hx, hz, height, look) {
   const c = floor3(a.center)
-  const h = a.half
-  return [box([c[0] - h, c[1] - 1, c[2] - h], [c[0] + h, c[1] + 4, c[2] + h], (x, y, z) => {
-    const ax = Math.abs(x - c[0])
-    const az = Math.abs(z - c[2])
-    const r = Math.max(ax, az)
+  return [box([c[0] - hx, c[1] - 1, c[2] - hz], [c[0] + hx, c[1] - 1 + height, c[2] + hz], (x, y, z) => {
+    const dx = x - c[0]
+    const dz = z - c[2]
     const dy = y - c[1] + 1
-    if (dy === 0) {
-      if (r === h) return "Obsidian"
-      if (r <= 1) return "Red Concrete"
-      return (ax + az) % 2 === 0 ? "Black Concrete" : "Gray Concrete"
-    }
-    if (r === h) {
-      if (dy === 5) return (ax + az) % 6 === 0 ? "Beacon" : "Block of Gold"
-      return "Darkstone Bricks"
-    }
-    return inner(ax, az, dy) || "Air"
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    const side = ax === hx || az === hz
+    if (dy === 0) return side ? look.edge : look.floor(ax, az, dx, dz)
+    return (side ? look.wall(ax === hx ? az : ax, dy, dx, dz) : look.inner(ax, az, dy, dx, dz)) || "Air"
   })]
 }
 
-// 横型アスレの足場。スタートからの [x, y, z, 半径]
+// 本戦アスレの足場。スタートからの [x, y, z, 半径]。間隔は 2-3 マス
 const RACE_STEPS = [
   [6, 0, 0, 1], [11, 1, 2, 1], [16, 1, -1, 1],
   [27, 2, 1, 0], [30, 2, -1, 0], [34, 2, 1, 1], [39, 1, 3, 1],
@@ -1919,51 +1998,75 @@ const FINAL_STEPS = [
   [57, 4, -1, 1], [61, 4, 1, 0], [64, 5, 0, 0], [67, 5, -2, 0], [71, 4, 0, 1],
 ]
 
-// 壁に囲まれた長方形の部屋。floor(dx, dz) と inner(dx, dz, dy) は中心からの位置で決め、null なら標準の床と空気
-function hallRoom(a, hx, hz, height, floor, inner) {
-  const c = floor3(a.center)
-  return [box([c[0] - hx, c[1] - 1, c[2] - hz], [c[0] + hx, c[1] - 1 + height, c[2] + hz], (x, y, z) => {
-    const dx = x - c[0]
-    const dz = z - c[2]
-    const dy = y - c[1] + 1
-    const wall = Math.abs(dx) === hx || Math.abs(dz) === hz
-    if (dy === 0) return wall ? "Obsidian" : floor(dx, dz) || ((Math.abs(dx) + Math.abs(dz)) % 2 ? "Gray Concrete" : "Black Concrete")
-    if (wall) return dy === height ? "Block of Gold" : "Darkstone Bricks"
-    return inner(dx, dz, dy) || "Air"
-  })]
-}
-
 const ROOM_TEMPLATES = {
-  bomb: (a) => walledRoom(a, (ax, az, dy) => {
-    if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 3) return dy === 3 ? "Red Neon" : "Obsidian"        // 柱
-    if (((az === 4 && ax <= 2) || (ax === 4 && az <= 2)) && dy <= 2) return "Dark Red Brick"                  // 中央の囲い
-    if (((az === 9 && ax >= 2 && ax <= 4) || (ax === 9 && az >= 2 && az <= 4)) && dy === 1) return "Dark Red Stone"   // 段差
-    return null
+  // 火薬倉庫: 黄と黒の警戒線、れんがの壁、赤いダイナマイトの束と木箱
+  bomb: (a) => themedRoom(a, a.half, a.half, 6, {
+    edge: "Obsidian",
+    floor(ax, az, dx, dz) {
+      const r = Math.max(ax, az)
+      if (r >= a.half - 2) return hazard(dx + dz)
+      if (r <= 3) return r === 2 ? "White Concrete" : "Red Concrete"                        // 中央の的
+      return ax % 5 === 0 || az % 5 === 0 ? "Light Gray Concrete" : "Gray Concrete"
+    },
+    wall(u, dy) {
+      if (dy === 6) return u % 5 === 0 ? "Red Neon" : "Block of Iron"
+      if (u % 5 === 0) return "Block of Iron"
+      return dy <= 2 ? hazard(u + dy) : "Bricks"
+    },
+    inner(ax, az, dy) {
+      if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7) return dy <= 3 ? (dy === 2 ? "White Concrete" : "Red Concrete") : dy === 4 && ax === 6 && az === 6 ? "Orange Neon" : null
+      if (((az === 4 && ax <= 2) || (ax === 4 && az <= 2)) && dy <= 2) return "Pine Wood Planks"                       // 木箱
+      if (((az === 9 && ax >= 2 && ax <= 4) || (ax === 9 && az >= 2 && az <= 4)) && dy === 1) return "Cedar Wood Planks"
+      return null
+    },
   }),
-  pvp: (a) => walledRoom(a, (ax, az, dy) => {
-    if (ax >= 7 && ax <= 8 && az >= 7 && az <= 8 && dy <= 4) return dy === 4 ? "Red Neon" : "Obsidian"
-    if (((az === 5 && ax >= 1 && ax <= 4) || (ax === 5 && az >= 1 && az <= 4)) && dy <= 2) return "Dark Red Brick"
-    if (((az === 11 && ax <= 2) || (ax === 11 && az <= 2)) && dy <= 2) return "Darkstone Bricks"
-    if (ax <= 1 && az <= 1 && dy === 1) return "Block of Gold"
-    return null
+  // 砂岩のコロッセオ: アーチの並ぶ客席の壁、石柱、たいまつ
+  pvp: (a) => themedRoom(a, a.half, a.half, 8, {
+    edge: "Sandstone Bricks",
+    floor(ax, az) {
+      const d = Math.round(Math.sqrt(ax * ax + az * az))
+      return d === 9 || d === 15 ? "Red Sandstone" : grain(ax, 0, az, 9) === 0 ? "Sandstone" : "Smooth Sandstone"
+    },
+    wall(u, dy) {
+      const w = u % 6
+      if (dy === 8) return u % 2 ? null : "Sandstone Bricks"
+      if (dy === 6) return "Engraved Sandstone"
+      if (w === 0 && dy < 6) return dy === 4 ? "Orange Neon" : "Smooth Sandstone"
+      return (w >= 2 && w <= 4 && dy >= 2 && dy <= 4) || (w === 3 && dy === 5) ? "Black Concrete" : "Sandstone Bricks"
+    },
+    inner(ax, az, dy) {
+      if (ax >= 7 && ax <= 8 && az >= 7 && az <= 8 && dy <= 4) return dy === 4 ? "Engraved Sandstone" : "Smooth Sandstone"
+      if (((az === 5 && ax >= 1 && ax <= 4) || (ax === 5 && az >= 1 && az <= 4)) && dy <= 2) return "Red Sandstone Bricks"
+      if (((az === 11 && ax <= 2) || (ax === 11 && az <= 2)) && dy <= 2) return "Sandstone Bricks"
+      if (ax <= 1 && az <= 1 && dy === 1) return "Block of Gold"
+      return null
+    },
   }),
+  // 空に浮かぶ草の島。下は雲海
   parkourRace: (a) => {
     const c = floor3(a.start)
-    const list = [box([c[0] - 2, c[1] - 1, c[2] - 4], [c[0] + 2, c[1] - 1, c[2] + 4], () => "Lime Concrete")]
-    RACE_STEPS.forEach((p, i) => list.push(platform(add3(a.start, p[0], p[1], p[2]), p[3], () => STEP_COLORS[i % STEP_COLORS.length])))
-    for (const p of a.checkpoints) list.push(platform(p, 2, (r) => (r === 0 ? "Light Blue Neon" : "Light Blue Concrete")))
-    list.push(platform(a.goal, 2, (r) => (r === 1 ? "Yellow Neon" : "Block of Gold")))
-    return list
+    const y = Math.floor(a.fallY) - 6
+    const dirt = (p, half, top) => floatingPlatform(p, half, top, "Dirt")
+    const list = [
+      cloudSea([c[0] - 6, y, c[2] - 9], [floor3(a.goal)[0] + 6, y, c[2] + 9], "White Wool", "White Concrete"),
+      box([c[0] - 2, c[1] - 1, c[2] - 4], [c[0] + 2, c[1] - 1, c[2] + 4], () => "Lime Concrete"),
+      box([c[0] - 1, c[1] - 3, c[2] - 3], [c[0] + 1, c[1] - 2, c[2] + 3], () => "Dirt"),
+    ]
+    RACE_STEPS.forEach((p) => list.push(...dirt(add3(a.start, p[0], p[1], p[2]), p[3], () => "Grass Block")))
+    for (const p of a.checkpoints) list.push(...dirt(p, 2, (r) => (r === 0 ? "Light Blue Neon" : r === 1 ? "Light Blue Concrete" : "Block of Quartz")))
+    return list.concat(dirt(a.goal, 2, (r) => (r === 1 ? "Yellow Neon" : "Block of Gold")), goalPillars(a.goal, "Block of Quartz", "Yellow Neon"))
   },
+  // 苔むした古代遺跡の床 (壁は迷路ごとに作る)
   maze: (a) => {
     const m = mazePoints(a)
     const [x0, y0, z0] = m.corner
     const near = (x, z, p) => Math.max(Math.abs(x - Math.floor(p[0])), Math.abs(z - Math.floor(p[2]))) <= 1
     return [box([x0, y0 - 1, z0], [x0 + m.n - 1, y0 - 1, z0 + m.n - 1], (x, y, z) =>
-      near(x, z, m.start) ? "Lime Concrete" : near(x, z, m.goal) ? "Block of Gold" : (x + z) % 2 ? "Gray Concrete" : "Black Concrete")]
+      near(x, z, m.start) ? "Lime Concrete" : near(x, z, m.goal) ? "Block of Gold" : ["Messy Stone", "Messy Stone", "Mossy Messy Stone", "Mossy Messy Stone", "Dirt"][grain(x, 1, z, 5)])]
   },
-  colorDash: (a) => dashFloor(a),
-  // 直線コース。手前がスタート (緑)、奥がゴール (黄)、突き当たりの壁に信号
+  // ネオンのディスコ: 床を囲む壁が音の波形の形に光る。足場にならないよう、壁は床のすぐ外から垂直に立てる
+  colorDash: (a) => dashFloor(a).concat(dashWalls(a)),
+  // 校庭: 砂のグラウンド、丘と空と雲を描いた壁、大きな木。手前がスタート (緑)、奥がゴール (黄)、突き当たりの壁に信号
   redLight(a) {
     const c = floor3(a.start)
     const line = Math.floor(a.goal[0])
@@ -1971,148 +2074,220 @@ const ROOM_TEMPLATES = {
     const x1 = line + 7
     const w = a.halfWidth + 1
     const [s0, s1] = signalRect(a)
+    const paint = (u, dy) => {                                    // 壁の絵。u = 壁に沿った位置
+      const hill = 2 + Math.round(1.2 + 1.2 * Math.sin(u / 5))
+      if (dy <= hill) return dy === hill ? "Lime Concrete" : "Green Concrete"
+      const cloud = ((u % 13) + 13) % 13
+      return (dy === 6 && cloud >= 4 && cloud <= 7) || (dy === 5 && cloud >= 3 && cloud <= 8 && hill < 4) ? "White Concrete" : "Light Blue Concrete"
+    }
     return [box([x0, c[1] - 1, c[2] - w], [x1, c[1] + 6, c[2] + w], (x, y, z) => {
       const dy = y - c[1] + 1
-      const side = Math.abs(z - c[2]) === w
+      const az = Math.abs(z - c[2])
+      const side = az === w
       const end = x === x0 || x === x1
       if (dy === 0) {
         if (side || end) return "Obsidian"
         if (x === line) return "Block of Gold"
         if (x > line) return "Yellow Concrete"
         if (x <= c[0] + 2) return "Lime Concrete"
-        return Math.floor((x - x0) / 5) % 2 ? "Gray Concrete" : "Light Gray Concrete"
+        return (line - x) % 10 === 0 ? "White Concrete" : grain(x, 2, z, 10) === 0 ? "Sandstone" : "Smooth Sandstone"     // 10 マスごとに白線
       }
-      if (x === x1) return y >= s0[1] && y <= s1[1] && z >= s0[2] && z <= s1[2] ? "Gray Neon" : "Darkstone Bricks"
-      if (!side && !end) return "Air"
-      return dy <= 4 ? (dy === 4 ? "Block of Gold" : "Darkstone Bricks") : "Air"
+      if (x === x1 && y >= s0[1] && y <= s1[1] && z >= s0[2] && z <= s1[2]) return "Gray Neon"
+      if (x === x1 && az >= 5 && az <= 7 && (dy >= 4 || az === 6)) return dy >= 4 ? (dy === 7 && az !== 6 ? "Light Blue Concrete" : "Orange Concrete") : "Brown Concrete"   // 木
+      return side ? paint(x, dy) : end ? paint(z, dy) : "Air"
     })]
   },
-  // 左が〇 (緑)、右が× (赤)。正面の壁に大きな〇と×
+  // クイズ番組のスタジオ: 幕と電球に囲まれた舞台。左が〇 (緑)、右が× (赤)。正面の壁に大きな〇と×
   ox(a) {
     const c = floor3(a.center)
     const wx = a.aisle + a.side + 1
     const wz = a.halfZ + 1
     const mid = a.aisle + a.side / 2 + 1
-    return [box([c[0] - wx, c[1] - 1, c[2] - wz], [c[0] + wx, c[1] + 8, c[2] + wz], (x, y, z) => {
-      const dx = x - c[0]
-      const dz = z - c[2]
-      const dy = y - c[1] + 1
-      const wall = Math.abs(dx) === wx || Math.abs(dz) === wz
-      if (dy === 0) {
-        if (wall) return "Obsidian"
-        return Math.abs(dx) <= a.aisle ? "White Concrete" : dx < 0 ? "Lime Concrete" : "Red Concrete"
-      }
-      if (!wall) return "Air"
-      if (dz === wz && Math.abs(dx) > a.aisle && Math.abs(dx) < wx) {
-        const u = Math.abs(Math.abs(dx) - mid)
-        const v = Math.abs(dy - 5)
-        const ring = Math.max(u, v) === 3 && u + v < 6
-        const cross = u === v && u <= 3
-        if (dx < 0 ? ring : cross) return "White Concrete"
-        return dx < 0 ? "Green Concrete" : "Dark Red Brick"
-      }
-      return dy === 9 ? "Block of Gold" : "Darkstone Bricks"
-    })]
+    return themedRoom(a, wx, wz, 9, {
+      edge: "Obsidian",
+      floor: (ax, az, dx) => (ax <= a.aisle ? "White Concrete" : dx < 0 ? "Lime Concrete" : "Red Concrete"),
+      wall(u, dy, dx, dz) {
+        if (dy === 9) return u % 2 ? "Yellow Neon" : "White Neon"                             // 電球
+        if (dz === wz && Math.abs(dx) < wx) {
+          if (Math.abs(dx) <= a.aisle) return dx === 0 ? "Black Concrete" : "Yellow Neon"
+          const p = Math.abs(Math.abs(dx) - mid)
+          const q = Math.abs(dy - 5)
+          const ring = Math.max(p, q) === 3 && p + q < 6
+          const cross = p === q && p <= 3
+          return (dx < 0 ? ring : cross) ? "White Neon" : dx < 0 ? "Green Concrete" : "Dark Red Brick"
+        }
+        if (dy === 1) return "Black Concrete"
+        return Math.floor(u / 2) % 2 ? "Purple Wool" : "Magenta Wool"                          // 幕
+      },
+      inner: () => null,
+    })
   },
-  // 3 層の床を囲むガラスの塔
+  // 火薬の塔: 赤と白の柱に囲まれた 3 層の床。落ちた先は溶岩
   tntRun(a) {
     const c = floor3(a.center)
     const w = a.half + 1
     const low = c[1] - 1 - (a.layers - 1) * a.layerGap
     const walls = box([c[0] - w, low, c[2] - w], [c[0] + w, c[1] + 4, c[2] + w], (x, y, z) => {
-      const r = Math.max(Math.abs(x - c[0]), Math.abs(z - c[2]))
-      if (r === w) return Math.abs(x - c[0]) === Math.abs(z - c[2]) || (c[1] - 1 - y) % a.layerGap === 0 ? "Obsidian" : "Black Glass"
-      return y <= c[1] - 1 && (c[1] - 1 - y) % a.layerGap === 0 ? null : "Air"
+      const ax = Math.abs(x - c[0])
+      const az = Math.abs(z - c[2])
+      const floor = (c[1] - 1 - y) % a.layerGap === 0
+      if (Math.max(ax, az) !== w) return y <= c[1] - 1 && floor ? null : "Air"
+      if (ax === az) return Math.floor((y - low) / 2) % 2 ? "White Concrete" : "Red Concrete"
+      return floor ? hazard(ax + az) : "Red Glass"
     })
-    return [walls].concat(tntFloors(a))
+    return [lavaPool(a.center, w, Math.floor(a.fallY) - 2), walls].concat(tntFloors(a))
   },
-  laser: (a) => walledRoom(a, () => null),
-  finalPvp: (a) => octagonArena(a.center, a.radius, { window: "Glass" }),
-  // 赤 (左) と青 (右) に分かれた細長い部屋。目の高さの光るブロックがボタン、頭上に綱
-  tugOfWar: (a) => hallRoom(a, a.halfX, a.halfZ, 7, (dx, dz) => (dx === 0 ? "White Concrete" : teamBlock(dx < 0 ? 0 : 1, "Concrete")), (dx, dz, dy) => {
-    if (Math.abs(dx) === a.button && dy <= 2) return dy === 2 ? teamBlock(dx < 0 ? 0 : 1, "Neon") : "Obsidian"
-    if (dy === 5 && dz === 0 && Math.abs(dx) <= a.rope) return dx === 0 ? "White Neon" : "Brown Wool"
-    return null
+  // 近未来の研究所: 黒い床に青い格子、光る柱
+  laser: (a) => themedRoom(a, a.half, a.half, 6, {
+    edge: "Block of Iron",
+    floor(ax, az) {
+      const n = (ax % 5 === 0 ? 1 : 0) + (az % 5 === 0 ? 1 : 0)
+      return n === 2 ? "Cyan Neon" : n === 1 ? "Cyan Concrete" : "Black Concrete"
+    },
+    wall(u, dy) {
+      if (dy === 1 || dy === 6) return "Block of Iron"
+      return u % 5 === 0 ? "Cyan Neon" : dy === 4 ? "Cyan Concrete" : "Gray Concrete"
+    },
+    inner: () => null,
   }),
-  // 左右対称。両端に旗、間に遮蔽物
+  // 金と真紅の決戦場
+  finalPvp: (a) => octagonArena(a.center, a.radius, {
+    window: "Yellow Glass", light: "Black Concrete", ring: "Block of Gold", diagonal: "Red Wool", pillar: "Block of Quartz", lamp: "Yellow Neon", step: "Red Wool", wall: "Dark Red Brick",
+  }),
+  // 運動会: 紅白と青白の幕、砂のグラウンド。目の高さの光るブロックがボタン、頭上に綱
+  tugOfWar: (a) => themedRoom(a, a.halfX, a.halfZ, 7, {
+    edge: "Maple Wood Planks",
+    floor: (ax, az, dx) => (ax === 0 ? "White Concrete" : ax < a.button ? "Smooth Sandstone" : teamBlock(dx < 0 ? 0 : 1, "Concrete")),
+    wall(u, dy, dx) {
+      if (dy === 7) return u % 3 === 0 ? "Yellow Neon" : "Maple Wood Planks"
+      if (dy === 6 || dx === 0) return "Maple Wood Planks"
+      return u % 2 ? "White Wool" : teamBlock(dx < 0 ? 0 : 1, "Wool")
+    },
+    inner(ax, az, dy, dx, dz) {
+      if (ax === a.button && dy <= 2) return dy === 2 ? teamBlock(dx < 0 ? 0 : 1, "Neon") : "Maple Wood Planks"
+      return dy === 5 && dz === 0 && ax <= a.rope ? (ax ? ROPE_BLOCK : "White Neon") : null
+    },
+  }),
+  // 向かい合う 2 つの城と、間の野原。両端に旗、城壁に門が 2 つ、野原に木とわら束と岩
   ctf: (a) => {
     const f = floor3(a.center)[0] - floor3(a.flags[0])[0]
-    return hallRoom(a, a.halfX, a.halfZ, 5, (dx, dz) => {
-      const ax = Math.abs(dx)
-      if (Math.max(Math.abs(ax - f), Math.abs(dz)) <= 1) return "Block of Gold"
-      if (ax >= a.halfX - 9) return teamBlock(dx < 0 ? 0 : 1, "Concrete")
-      return dx === 0 ? "White Concrete" : null
-    }, (dx, dz, dy) => {
-      const ax = Math.abs(dx)
-      const az = Math.abs(dz)
-      if (ax === f && az === 0 && dy <= 3) return teamBlock(dx < 0 ? 0 : 1, dy === 3 ? "Neon" : "Wool")      // 旗
-      if (ax === 20 && az <= 2 && dy <= 3) return "Darkstone Bricks"
-      if (ax >= 15 && ax <= 16 && az >= 6 && az <= 8 && dy <= 2) return "Dark Red Brick"
-      if (ax === 10 && az <= 3 && dy <= 2) return "Darkstone Bricks"
-      if (ax >= 5 && ax <= 6 && az >= 8 && az <= 9 && dy <= 3) return dy === 3 ? "White Neon" : "Obsidian"
-      if (ax <= 1 && az >= 3 && az <= 4 && dy <= 2) return "Dark Red Brick"
-      return null
+    const castle = 20                                               // 城壁の位置 (中央からの距離)
+    const team = (dx, kind) => teamBlock(dx < 0 ? 0 : 1, kind)
+    return themedRoom(a, a.halfX, a.halfZ, 7, {
+      edge: "Stone Bricks",
+      floor(ax, az, dx) {
+        if (Math.max(Math.abs(ax - f), az) <= 1) return "Block of Gold"
+        if (ax > castle) return az <= 1 ? team(dx, "Wool") : ax === castle + 1 || ax === a.halfX - 1 || az === a.halfZ - 1 ? team(dx, "Concrete") : "Stone Bricks"
+        if (ax === castle) return "Stone Bricks"
+        return ax === 0 ? "White Concrete" : (az === 3 || az === 4) && ax > 1 ? "Dirt" : "Grass Block"      // 門へ続く道
+      },
+      wall(u, dy, dx) {
+        const ax = Math.abs(dx)
+        if (ax < castle) return dy <= 4 ? (grain(ax, dy, 3, 4) === 0 ? "Mossy Stone Bricks" : "Stone Bricks") : dy === 5 && u % 2 === 0 ? "Stone Bricks" : null
+        if (dy === 7) return u % 2 === 0 ? "Stone Bricks" : null
+        return u % 4 === 1 && dy >= 3 && dy <= 5 ? team(dx, "Wool") : "Stone Bricks"                         // 城にはチーム色の旗布
+      },
+      inner(ax, az, dy, dx) {
+        if (ax === f && az === 0 && dy <= 3) return team(dx, dy === 3 ? "Neon" : "Wool")                     // 旗
+        if (ax === castle && (az <= 2 || (az >= 5 && az <= 11))) return dy <= 3 || (dy === 4 && az % 2 === 0) ? "Stone Bricks" : null
+        if (ax === 15 && az === 7 && dy <= 3) return "Maple Log"
+        if (ax >= 14 && ax <= 16 && az >= 6 && az <= 8 && dy >= 4 && dy <= 5) return dy === 5 && ax !== 15 && az !== 7 ? null : "Maple Leaves"
+        if (ax === 10 && az <= 2 && dy <= 2) return "Hay Bale"
+        if (ax >= 5 && ax <= 6 && az >= 8 && az <= 9 && dy <= 3) return dy === 3 ? "Mossy Messy Stone" : "Messy Stone"
+        if (ax <= 1 && az >= 6 && az <= 7 && dy <= 2) return "Hay Bale"
+        return null
+      },
     })
   },
-  // 柱と壁で通路を作った闘技場
-  teamPvp: (a) => hallRoom(a, a.half, a.half, 5, (dx) => (Math.abs(dx) >= a.half - 5 ? teamBlock(dx < 0 ? 0 : 1, "Concrete") : dx === 0 ? "White Concrete" : null), (dx, dz, dy) => {
-    const ax = Math.abs(dx)
-    const az = Math.abs(dz)
-    if (ax === 12 && az <= 3 && dy <= 3) return "Darkstone Bricks"                         // 陣地の前の壁
-    if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 4) return dy === 4 ? "Red Neon" : "Obsidian"
-    if (az === 11 && ax >= 2 && ax <= 9 && dy <= 3) return "Darkstone Bricks"              // 上下の通路
-    if (ax === 13 && az >= 9 && az <= 14 && dy <= 2) return "Dark Red Brick"
-    if (ax <= 3 && ax >= 2 && az <= 2 && dy <= 2) return "Dark Red Brick"
-    if (az === 16 && ax <= 1 && dy <= 2) return "Dark Red Brick"
-    return null
-  }),
-  // 陸続きの正方形。四隅の拠点にコア、中央にダイヤの広場
+  // 夜の工場跡: 舗装された床、れんがの壁と暗い窓、コンテナと木箱
+  teamPvp: (a) => {
+    const team = (dx, kind) => teamBlock(dx < 0 ? 0 : 1, kind)
+    return themedRoom(a, a.half, a.half, 7, {
+      edge: "Block of Iron",
+      floor(ax, az, dx) {
+        if (ax === a.half - 5) return team(dx, "Neon")
+        if (ax > a.half - 5) return team(dx, "Concrete")
+        return ax === 0 && az % 4 < 2 ? "White Concrete" : ax === 9 || az === 9 ? "Light Gray Concrete" : "Gray Concrete"
+      },
+      wall(u, dy) {
+        if (dy === 7) return u % 5 === 0 ? "Orange Neon" : "Block of Iron"
+        if (dy === 1 || u % 5 === 0) return "Smooth Andesite"
+        return dy >= 3 && dy <= 5 && u % 5 !== 1 && u % 5 !== 4 ? "Black Glass" : "Bricks"
+      },
+      inner(ax, az, dy, dx) {
+        if (ax === 12 && az <= 3 && dy <= 3) return az === 3 ? "Block of Iron" : team(dx, "Concrete")                    // 陣地の前のコンテナ
+        if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 4) return dy === 4 ? "Orange Neon" : dy === 2 ? "Orange Concrete" : "Block of Iron"
+        if (az === 11 && ax >= 2 && ax <= 9 && dy <= 3) return ax === 2 || ax === 9 ? "Block of Iron" : "Cyan Concrete"      // 上下の通路のコンテナ
+        if (ax === 13 && az >= 9 && az <= 14 && dy <= 2) return "Pine Wood Planks"
+        if (ax <= 3 && ax >= 2 && az <= 2 && dy <= 2) return (az + dy) % 2 ? "Black Concrete" : "White Concrete"
+        if (az === 16 && ax <= 1 && dy <= 2) return "Pine Wood Planks"
+        return null
+      },
+    })
+  },
+  // 地下の鉱山: 鉱石の光る岩壁と坑道の梁。四隅の拠点にコア、中央にダイヤの広場
   coreDefense: (a) => {
     const c = floor3(a.center)
-    const team = (dx, dz) => (dx < 0 ? (dz < 0 ? 0 : 3) : dz < 0 ? 2 : 1)
     const k = Math.abs(floor3(a.cores[0])[0] - c[0])
-    return hallRoom(a, a.half, a.half, 6, (dx, dz) => {
-      const ax = Math.abs(dx)
-      const az = Math.abs(dz)
-      const r = Math.max(ax, az)
-      if (r <= a.plaza) return r === 0 ? "Block of Diamond" : r === a.plaza ? "Light Blue Neon" : "Light Blue Concrete"
-      if (Math.max(Math.abs(ax - k), Math.abs(az - k)) <= 1) return "Block of Gold"
-      return ax >= 9 && az >= 9 ? teamBlock(team(dx, dz), "Concrete") : null
-    }, (dx, dz, dy) => {
-      const ax = Math.abs(dx)
-      const az = Math.abs(dz)
-      if (ax === k && az === k) return dy === 1 ? teamBlock(team(dx, dz), "Neon") : null    // コア
-      if (((ax === 9 && az >= 14 && az <= 18) || (az === 9 && ax >= 14 && ax <= 18)) && dy <= 2) return "Darkstone Bricks"   // 拠点の低い壁
-      if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 3) return dy === 3 ? "White Neon" : "Obsidian"
-      if (((ax === 12 && az <= 2) || (az === 12 && ax <= 2)) && dy <= 2) return "Dark Red Brick"
-      return null
+    const ORES = ["Iron Ore", "Gold Ore", "Diamond Ore", "Coal Ore", "Messy Stone", "Messy Stone"]
+    return themedRoom(a, a.half, a.half, 7, {
+      edge: "Stone",
+      floor(ax, az, dx, dz) {
+        const r = Math.max(ax, az)
+        if (r <= a.plaza) return r === 0 ? "Block of Diamond" : r === a.plaza ? "Light Blue Neon" : "Light Blue Concrete"
+        if (Math.max(Math.abs(ax - k), Math.abs(az - k)) <= 1) return "Block of Gold"
+        if (ax >= 9 && az >= 9) return teamBlock(cornerTeam(dx, dz), ax === 9 || az === 9 ? "Neon" : "Concrete")
+        return ax === 0 || az === 0 ? "Cedar Wood Planks" : grain(ax, 4, az, 7) === 0 ? "Messy Stone" : "Stone"             // 中央へ続く板の道
+      },
+      wall(u, dy) {
+        if (dy === 7) return u % 6 === 0 ? "Yellow Neon" : "Barkless Cedar Log"
+        if (u % 6 === 0) return "Barkless Cedar Log"
+        return ORES[grain(u, dy, 5, 18)] || "Stone"
+      },
+      inner(ax, az, dy, dx, dz) {
+        if (ax === k && az === k) return dy === 1 ? teamBlock(cornerTeam(dx, dz), "Neon") : null    // コア
+        if (((ax === 9 && az >= 14 && az <= 18) || (az === 9 && ax >= 14 && ax <= 18)) && dy <= 2) return "Stone Bricks"   // 拠点の低い壁
+        if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 3) return dy === 3 ? "Light Blue Neon" : dy === 2 ? "Light Blue Glass" : "Stone"      // 水晶
+        if (((ax === 12 && az <= 2) || (az === 12 && ax <= 2)) && dy <= 2) return dy === 2 ? "Block of Coal" : "Block of Iron"                      // 石炭を積んだ荷車
+        return null
+      },
     })
   },
-  // 四隅がスポーン、中央に光る占領エリア
-  koth: (a) => hallRoom(a, a.half, a.half, 5, (dx, dz) => {
-    const ax = Math.abs(dx)
-    const az = Math.abs(dz)
-    const r = Math.max(ax, az)
-    if (r <= a.hill) return "White Neon"
-    if (r === a.hill + 1) return "Block of Gold"
-    return ax >= 11 && az >= 11 ? teamBlock(dx < 0 ? (dz < 0 ? 0 : 3) : dz < 0 ? 2 : 1, "Concrete") : null
-  }, (dx, dz, dy) => {
-    const ax = Math.abs(dx)
-    const az = Math.abs(dz)
-    if (ax >= 7 && ax <= 8 && az >= 7 && az <= 8 && dy <= 3) return dy === 3 ? "White Neon" : "Obsidian"
-    if (((ax === 7 && az <= 2) || (az === 7 && ax <= 2)) && dy <= 2) return "Dark Red Brick"
-    if (((ax === 13 && az <= 3) || (az === 13 && ax <= 3)) && dy <= 2) return "Darkstone Bricks"
-    return null
+  // 王の広間: 紫の壁と石英の柱、四隅からじゅうたんが中央の占領エリアへ続く
+  koth: (a) => themedRoom(a, a.half, a.half, 7, {
+    edge: "Block of Quartz",
+    floor(ax, az, dx, dz) {
+      const r = Math.max(ax, az)
+      if (r <= a.hill) return "White Neon"
+      if (r === a.hill + 1) return "Block of Gold"
+      if ((ax >= 11 && az >= 11) || Math.abs(ax - az) <= 1) return teamBlock(cornerTeam(dx, dz), ax >= 11 && az >= 11 ? "Concrete" : "Wool")
+      return (ax + az) % 4 === 0 ? "Light Gray Concrete" : "Smooth Diorite"
+    },
+    wall(u, dy) {
+      if (dy >= 6) return dy === 7 ? "Block of Gold" : "Block of Quartz"
+      if (u % 4 === 0) return "Block of Quartz"
+      return u % 4 === 2 && dy >= 2 && dy <= 4 ? "Yellow Glass" : "Purple Concrete"
+    },
+    inner(ax, az, dy) {
+      if (ax >= 7 && ax <= 8 && az >= 7 && az <= 8 && dy <= 4) return dy === 4 ? "Block of Gold" : "Block of Quartz"
+      if (((ax === 7 && az <= 2) || (az === 7 && ax <= 2)) && dy <= 2) return dy === 2 ? "Block of Gold" : "Purple Concrete"
+      if (((ax === 13 && az <= 3) || (az === 13 && ax <= 3)) && dy <= 2) return "Block of Quartz"
+      return null
+    },
   }),
-  // 同じ形のコースを 2 本並べる
+  // 夕焼けの天空神殿: 石英の足場。同じ形のコースを 2 本並べ、真ん中の色でレーンを見分ける
   finalParkour: (a) => {
-    const list = []
+    const c = floor3(a.start)
+    const y = Math.floor(a.fallY) - 6
+    const list = [cloudSea([c[0] - 5, y, c[2] - 11], [floor3(a.goal)[0] + 5, y, c[2] + 11], "Pink Wool", "White Wool")]
     a.lanes.forEach((lane, n) => {
-      const put = (p, half, block) => list.push(platform(add3(p, 0, 0, lane), half, block))
-      put(a.start, 2, () => "Lime Concrete")
-      FINAL_STEPS.forEach((p, i) => put(add3(a.start, p[0], p[1], p[2]), p[3], () => (n ? ["Blue Concrete", "Light Blue Concrete"] : ["Red Concrete", "Orange Concrete"])[i % 2]))
-      for (const p of a.checkpoints) put(p, 2, (r) => (r === 0 ? "Light Blue Neon" : "Light Blue Concrete"))
+      const put = (p, half, top) => list.push(...floatingPlatform(add3(p, 0, 0, lane), half, top, "Smooth Diorite"))
+      const mark = teamBlock(n, "Neon")
+      put(a.start, 2, (r) => (r === 2 ? "Block of Quartz" : "Lime Concrete"))
+      for (const p of FINAL_STEPS) put(add3(a.start, p[0], p[1], p[2]), p[3], (r) => (r === 0 ? mark : "Block of Quartz"))
+      for (const p of a.checkpoints) put(p, 2, (r) => (r === 0 ? "Light Blue Neon" : r === 1 ? "Light Blue Concrete" : "Block of Quartz"))
       put(a.goal, 2, () => "Block of Gold")
+      list.push(...goalPillars(add3(a.goal, 0, 0, lane), "Block of Quartz", mark))
     })
     return list
   },
@@ -2331,6 +2506,7 @@ function place(pid, zone, pos, face) {
   leaveCombat(pid)
   revealPlayer(pid)
   resetGameOpts(pid)
+  applyMood(pid, zone === "stage" && M.ctx ? M.ctx.game.arena : "")
   call("clearInventory", pid)
   healFull(pid)
   applyLobbyPerks(pid)
@@ -3674,8 +3850,20 @@ function ringFloor(a) {
     const d = Math.sqrt((x - c[0]) * (x - c[0]) + (z - c[2]) * (z - c[2]))
     if (d > r + 0.4) return null
     if (d < 1) return "Block of Gold"
-    return Math.floor(d) % 4 === 0 ? "Dark Red Stone" : "Black Concrete"
+    return Math.floor(d) % 4 === 0 ? "Dark Red Stone" : "Darkstone Bricks"
   })]
+}
+
+// 処刑台のまわりの景色: 下に溶岩の池、四隅に火のともる柱 (床から 5 マス以上離れていて、乗ることはできない)
+function lavaPit(a) {
+  const c = floor3(a.center)
+  const r = a.radius + 4
+  const y = Math.floor(a.fallY) - 3
+  const list = [lavaPool(a.center, r, y)]
+  for (const i of [-r, r - 1]) for (const j of [-r, r - 1]) {
+    list.push(box([c[0] + i, y + 1, c[2] + j], [c[0] + i + 1, c[1] + 6, c[2] + j + 1], (x, h) => ((h - y) % 5 === 0 ? "Orange Neon" : "Darkstone Bricks")))
+  }
+  return list
 }
 
 // 半径が from より大きく to 以下の床のマス
@@ -3700,7 +3888,7 @@ GAMES_TYPE_A.push({
   rule: (ctx) => "棒で殴って落とせ！ 残り" + ctx.targetSurvivors + "人で終了！",
 
   // 床はラウンドのたびに自動で張り直す
-  prepare(arena) { buildStage("knockout", ringFloor(arena)) },
+  prepare(arena) { buildStage("knockout", lavaPit(arena).concat(ringFloor(arena))) },
 
   init(ctx) {
     ctx.data.radius = ctx.arena.radius
@@ -3809,7 +3997,8 @@ GAMES_TYPE_A.push({
       if (open[i][j]) return "Air"
       if (i >= n - 5 && j >= n - 5) return "Block of Gold"      // ゴールのまわりは金の壁
       if (i <= 4 && j <= 4) return "Lime Concrete"              // スタートのまわりは緑の壁
-      return y === top ? "Obsidian" : "Darkstone Bricks"
+      if (y === top && grain(x, 6, z, 4) === 0) return "Jungle Leaves"
+      return ["Cracked Stone Bricks", "Mossy Stone Bricks", "Mossy Stone Bricks", "Stone Bricks", "Stone Bricks"][grain(x, 7, z, 5)]
     })])
   },
 
@@ -3915,6 +4104,18 @@ function signalRect(a) {
   return [[x, y + 2, z - 3], [x, y + 5, z + 3]]
 }
 
+// 信号の前に立つ大きな人形。緑の間は向こうを向き、赤になると振り返る
+function turnDoll(ctx) {
+  const d = ctx.data
+  const pos = add3(ctx.arena.goal, 5, 0, 0)
+  if (!d.doll && supportReady(pos)) {
+    sweepOld(pos, 1, 3)
+    d.doll = call("attemptCreateMeshEntity", "Person", { size: 2.2, pose: "standing", textures: { head: "tentacle_girl" }, hideDist: 120 }) || null
+    if (d.doll) call("setPosition", d.doll, pos[0], pos[1], pos[2])
+  }
+  if (d.doll) call("setEntityRotation", d.doll, 0, d.light === "red" ? -Math.PI / 2 : Math.PI / 2, 0)
+}
+
 GAMES_TYPE_B.push({
   id: "red_light_green_light",
   name: "だるまさんがころんだ",
@@ -3925,7 +4126,7 @@ GAMES_TYPE_B.push({
 
   init(ctx) {
     const a = ctx.arena
-    ctx.data = { light: "", nextAt: 1000, checkAt: 0, still: null, goal: [] }   // 最初の 1 秒は START! を見せる
+    ctx.data = { light: "", nextAt: 1000, checkAt: 0, still: null, goal: [], doll: null }   // 最初の 1 秒は START! を見せる
     for (const pid of ctx.players()) ctx.spawn(pid, add3(a.start, jitter(a.startSpread[0]), 0, jitter(a.startSpread[1])), [1, 0, 0])
   },
 
@@ -3966,10 +4167,12 @@ GAMES_TYPE_B.push({
     if (d.light && d.signal !== d.light && call("getBlock", min[0], min[1], min[2]) !== "Unloaded") {
       d.signal = d.light
       ctx.fill(min, max, LIGHT[d.light].neon)
+      if (!d.doll) turnDoll(ctx)
     }
 
     if (t < d.nextAt) return
     d.light = d.light === "green" ? "red" : "green"
+    turnDoll(ctx)
     const ms = Math.round(between(d.light === "green" ? c.greenSec : c.redSec) * 1000)
     d.nextAt = t + ms
     d.checkAt = t + c.graceMs
@@ -3991,6 +4194,8 @@ GAMES_TYPE_B.push({
 
   onEliminate(ctx, pid, reason) {},
   cleanup(ctx) {
+    if (ctx.data.doll) call("deleteMeshEntity", ctx.data.doll)
+    ctx.data.doll = null
     const [min, max] = signalRect(ctx.arena)
     buildStage("redLight", [box(min, max, () => "Gray Neon")])
   },
@@ -4045,6 +4250,21 @@ function dashRegion(a, colorAt) {
 
 // ゲームの無い時の床。部屋の生成と、終了後の修復に使う。
 const dashFloor = (a) => dashRegion(a, (i, j) => (i + j) % DASH_COLORS.length)
+
+// 床を囲む壁。音の波形のように光る
+function dashWalls(a) {
+  const b = dashBounds(a)
+  const x1 = b.x0 + b.size
+  const z1 = b.z0 + b.size
+  const at = (u, y) => {
+    const level = [2, 4, 6, 3, 5, 7, 4][((u % 7) + 7) % 7]
+    return y - b.y <= level && y > b.y ? ["Magenta Neon", "Cyan Neon", "Yellow Neon", "Lime Neon"][((Math.floor(u / 7) % 4) + 4) % 4] : "Black Concrete"
+  }
+  return [
+    box([b.x0 - 1, b.y, b.z0 - 1], [b.x0 - 1, b.y + 8, z1], (x, y, z) => at(z, y)), box([x1, b.y, b.z0 - 1], [x1, b.y + 8, z1], (x, y, z) => at(z, y)),
+    box([b.x0, b.y, b.z0 - 1], [x1 - 1, b.y + 8, b.z0 - 1], (x, y) => at(x, y)), box([b.x0, b.y, z1], [x1 - 1, b.y + 8, z1], (x, y) => at(x, y)),
+  ]
+}
 
 GAMES_TYPE_B.push({
   id: "color_dash",
@@ -4307,7 +4527,7 @@ GAMES_TYPE_B.push({
 })
 
 // ---- GAMES_TYPE_B (4) : TNTラン ----
-const TNT_COLORS = ["Light Gray Concrete", "Cyan Concrete", "Purple Concrete", "Yellow Concrete"]
+const TNT_COLORS = ["Light Gray Concrete", "Yellow Concrete", "Black Concrete", "Purple Concrete"]
 
 function tntFloors(a) {
   const c = floor3(a.center)
@@ -4554,6 +4774,7 @@ function tugButton(a, pos) {
   return dx === -a.button ? 0 : dx === a.button ? 1 : -1
 }
 
+const ROPE_BLOCK = "Rope Block"
 const tugRope = (a) => {
   const c = floor3(a.center)
   return [[c[0] - a.rope, c[1] + 4, c[2]], [c[0] + a.rope, c[1] + 4, c[2]]]
@@ -4601,7 +4822,7 @@ GAMES_TEAM_2.push({
     if (mark !== d.mark) {
       const [a] = tugRope(ctx.arena)
       const cell = (m) => [[a[0] + ctx.arena.rope - m, a[1], a[2]]]
-      ctx.setCells(cell(d.mark), "Brown Wool")
+      ctx.setCells(cell(d.mark), ROPE_BLOCK)
       ctx.setCells(cell(mark), "White Neon")
       d.mark = mark
     }
@@ -4635,7 +4856,7 @@ GAMES_TEAM_2.push({
 // 綱を最初の位置に張る
 function ropeRegion(a) {
   const [min, max] = tugRope(a)
-  return box(min, max, (x) => (x === min[0] + a.rope ? "White Neon" : "Brown Wool"))
+  return box(min, max, (x) => (x === min[0] + a.rope ? "White Neon" : ROPE_BLOCK))
 }
 
 // ---- GAMES_TEAM_2 (2) : キャプチャー・ザ・フラッグ ----
