@@ -11,8 +11,9 @@ Bloxd.io の World Code で動く、多人数ランダム・デスゲームサ�
 ## 導入
 
 1. `index.js` の全文を World Code に貼り付けて保存する。
-2. ワールドのオーナーで入り、チャットで `!buildlobby` を実行する。
-3. `[BUILD] ロビー・観戦エリアの建築が完了しました！` が出たら準備完了。4 人そろうと 30 秒後に始まる。
+2. ワールドのオーナーで入り、チャットで `!buildlobby` を実行する。ロビー、観戦デッキ、脱落者用のタワーアスレと PvP アリーナが建つ。
+3. ゲームの部屋を `CFG.arenas` の座標に作る。まだ無い部屋は `!buildrooms` で仮の部屋を建てられる。
+4. 4 人そろうと 30 秒後に始まる。床が無い部屋のゲームは抽選から外れ、最終戦の部屋が無い間は始まらない。
 
 `!buildlobby` は指定の範囲を上書きする。既存の建物がある場合は、先に `CFG` の直前にある `ORIGIN` を空いている場所へ変える。
 もう一度実行すると、壊れたブロックだけを直す。
@@ -22,47 +23,59 @@ Bloxd.io の World Code で動く、多人数ランダム・デスゲームサ�
 | コマンド | 対象 | 内容 |
 | --- | --- | --- |
 | `!buildlobby` | 管理者 | ロビーと観戦エリアを建築、修復 |
+| `!buildrooms` | 管理者 | まだ無い部屋だけに仮の部屋を建てる。`!buildrooms bomb` のように指定すると、既にある部屋も上書きする |
+| `!rooms` | 管理者 | 各部屋の座標と、床があるかどうかの一覧 |
+| `!next bomb_tag` | 管理者 | 次の抽選で出すゲームを指定 (動作確認用) |
 | `!start` / `!stop` | 管理者 | 2 人以上で即時開始 / 試合を中止して賭け金を返金 |
 | `!errors` | 管理者 | 記録されたエラーの一覧 |
 | `!myid` | 全員 | 自分の ID を表示 (`CFG.adminDbIds` に追加する時に使う) |
 
+## ゲームの部屋
+
+足元の座標へテレポートする方式。ラウンドごとに自動で作るのは迷路の壁とノックアウトの床だけ。
+座標はすべて `index.js` の `CFG.arenas` にあり、各部屋の範囲をコメントで書いてある。
+
+| キー | ゲーム (ID) | 範囲 x / z (床は y 99) |
+| --- | --- | --- |
+| `bomb` | 爆弾ゲーム (`bomb_tag`) | -15〜15 / 95〜125 |
+| `parkourRace` | 横型アスレチックレース (`parkour_race`) | -50〜50 / 143〜157 |
+| `knockout` | ノックアウト (`knockout`) | -13〜13 / 47〜73 |
+| `maze` | 自動生成迷路 (`auto_maze`) | 35〜55 / 100〜120 |
+| `pvp` | PvPサバイバル (`pvp_survival`) | -63〜-29 / 93〜127 |
+| `colorDash` | カラーダッシュ (`color_dash`) | -54〜-27 / 46〜73 |
+| `finalPvp` | 最終戦 (`final_pvp`) | 30〜50 / 50〜70 |
+
 ## ミニゲームの追加
 
-1. `CFG.stages` にステージの座標を足す。
-2. 種類に合う配列へ `push` する。抽選、報酬、脱落処理、観戦、片付けの呼び出しは共通側が行う。
+1. `CFG.arenas` に部屋の座標を足す。
+2. 種類に合う配列へ `push` する。抽選、開始前の演出、報酬、脱落処理、観戦、片付けの呼び出しは共通側が行う。
 
 | 配列 | 種類 | 終わり方 |
 | --- | --- | --- |
-| `GAMES_TYPE_A` | 一定人数残り | 残り `ctx.target` 人で自動終了 |
+| `GAMES_TYPE_A` | 一定人数残り | 残り `ctx.targetSurvivors` 人で自動終了。先着順のゲームは `ctx.keepTop(良い順の一覧, 理由)` |
 | `GAMES_TYPE_B` | 全員生存制 | `ctx.finish()` で残り全員が突破 |
 | `GAMES_TEAM_2` / `GAMES_TEAM_4` | チーム戦 | `ctx.finishTeams(勝ったチーム番号)` |
 | `GAMES_FINAL` | 1 対 1 | 残り 1 人で自動終了 |
 
 ```js
-// CFG.stages に追加: myStage: { center: at(80.5, 0, 60.5) },
+// CFG.arenas に追加 (部屋はワールド内に作っておく):
+//   myRoom: { name: "新しい部屋", center: at(80.5, 0, 60.5), fallY: yAt(-6) },
 
 GAMES_TYPE_B.push({
   id: "my_game",
   name: "新しいゲーム",
   category: "B",
-  stage: "myStage",
-  rule: "20 秒間、足場から落ちるな",
+  arena: "myRoom",
+  rule: "20 秒間、足場から落ちるな！",   // 開始前にゲーム名と一緒に大きく表示される
 
-  // 抽選で選ばれた時点で呼ばれる。ここで建てると開始に間に合う
-  prepare(stage) {
-    const [x, y, z] = floor3(stage.center)
-    buildStage("myStage", [box([x - 8, y - 1, z - 8], [x + 8, y - 1, z + 8], () => "Black Concrete")])
-  },
   init(ctx) { spawnCircle(ctx, ctx.players(), 6) },
   tick(ctx) {
-    eliminateFallen(ctx, 6)
+    eliminateFallen(ctx)
     if (ctx.elapsed() >= 20000) ctx.finish()
   },
   onEliminate(ctx, pid) {},
-  // 使わなかったステージの片付けでも呼ばれるので、ctx.stage だけで動くように書く
-  cleanup(ctx) {
-    const [x, y, z] = floor3(ctx.stage.center)
-    clearStage("myStage", [x - 8, y - 1, z - 8], [x + 8, y - 1, z + 8])
-  },
+  cleanup(ctx) {},
 })
 ```
+
+部屋の一部をラウンドごとに自動で作る場合は、`prepare(arena)` で建てて `cleanup(ctx)` で戻す。書き方はノックアウトと迷路が見本になる。
