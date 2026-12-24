@@ -16,7 +16,7 @@
 //    9. エリア移動 (ロビー / 観戦デッキ / アスレ / アリーナ)
 //   10. 優勝予想ベット
 //   11. 試合進行エンジン
-//   12. ゲーム本体 ........ タイプA 5 種 / タイプB 1 種 / 最終戦 1 種
+//   12. ゲーム本体 ........ タイプA 5 種 / タイプB 5 種 / 2 チーム戦 3 種 / 4 チーム戦 2 種 / 最終戦 2 種
 //   13. コールバック
 // ======================================================================
 
@@ -212,6 +212,63 @@ const CFG = {
       spawns: [at(33.5, 0, 60.5), at(47.5, 0, 60.5)],
       fallY: yAt(-6),
     },
+    // [finalParkour] 最終戦 1対1 アスレチックレース : +x 方向へ進む同じ形の 2 レーン
+    //   実座標 x -40〜42 / z 21〜39。lanes は中心線 (z 30.5) から各レーンまでの z のずれ
+    //   スタート (-37.5, 100) / CP (-14.5, 102) (13.5, 104) / ゴール (39.5, 104) の金ブロック
+    finalParkour: {
+      name: "最終戦アスレチック", lanes: [-6, 6],
+      start: at(-37.5, 0, 30.5), startSpread: [0.8, 0.8],
+      checkpoints: [at(-14.5, 2, 30.5), at(13.5, 4, 30.5)],
+      goal: at(39.5, 4, 30.5),
+      touch: 2.5,
+      fallY: yAt(-5),
+    },
+
+    // ここから下はチーム戦。spawns は 赤, 青, (黄, 緑) の順で、復活地点も兼ねる
+    // [tugOfWar] 綱引き : 赤が左 (-x 側)、青が右 (+x 側)。中央寄りの光るブロックの列がボタン
+    //   実座標 x -15〜15 / z -90〜-76 / 床 y 99 / ボタン x -5 と x 5 (y 101)
+    tugOfWar: {
+      name: "綱引き",
+      center: at(0.5, 0, -82.5), halfX: 15, halfZ: 7, button: 5, rope: 8,
+      spawns: [at(-8.5, 0, -82.5), at(9.5, 0, -82.5)],
+      fallY: yAt(-6),
+    },
+    // [ctf] キャプチャー・ザ・フラッグ : 左右対称。flags は旗の足元
+    //   実座標 x -30〜30 / z -124〜-98 / 床 y 99。赤旗 (-25.5, 100, -110.5) / 青旗 (26.5, 100, -110.5)
+    ctf: {
+      name: "キャプチャー・ザ・フラッグ",
+      center: at(0.5, 0, -110.5), halfX: 30, halfZ: 13,
+      spawns: [at(-25.5, 0, -103.5), at(26.5, 0, -103.5)],
+      flags: [at(-25.5, 0, -110.5), at(26.5, 0, -110.5)],
+      touch: 1.9,                          // 旗に触れたと判定する水平距離
+      fallY: yAt(-6),
+    },
+    // [teamPvp] チームPvP : 遮蔽物と通路のある左右対称の闘技場
+    //   実座標 x -111〜-71 / z -20〜20 / 床 y 99
+    teamPvp: {
+      name: "チームPvP",
+      center: at(-90.5, 0, 0.5), half: 20,
+      spawns: [at(-107.5, 0, 0.5), at(-73.5, 0, 0.5)],
+      fallY: yAt(-6),
+    },
+    // [coreDefense] 4チーム・コア防衛戦 : 陸続きの正方形。四隅が拠点、中央の広場でダイヤが手に入る
+    //   実座標 x 68〜112 / z -22〜22 / 床 y 99。赤 (-x, -z) 青 (+x, +z) 黄 (+x, -z) 緑 (-x, +z)
+    coreDefense: {
+      name: "コア防衛戦",
+      center: at(90.5, 0, 0.5), half: 22, plaza: 3,
+      spawns: [at(77.5, 0, -12.5), at(103.5, 0, 13.5), at(103.5, 0, -12.5), at(77.5, 0, 13.5)],
+      cores: [at(73.5, 0, -16.5), at(107.5, 0, 17.5), at(107.5, 0, -16.5), at(73.5, 0, 17.5)],
+      shops: [at(71.5, 0, -12.5), at(109.5, 0, 13.5), at(109.5, 0, -12.5), at(71.5, 0, 13.5)],
+      fallY: yAt(-6),
+    },
+    // [koth] キング・オブ・ザ・ヒル : 四隅がスポーン、中央の 5 x 5 が占領エリア
+    //   実座標 x 72〜108 / z 42〜78 / 床 y 99
+    koth: {
+      name: "キング・オブ・ザ・ヒル",
+      center: at(90.5, 0, 60.5), half: 18, hill: 2,          // hill = 占領エリアの幅の半分 (2 なら 5 x 5)
+      spawns: [at(76.5, 0, 46.5), at(104.5, 0, 74.5), at(104.5, 0, 46.5), at(76.5, 0, 74.5)],
+      fallY: yAt(-6),
+    },
   },
 
   // ---- 各ゲームの数値 ----
@@ -224,6 +281,19 @@ const CFG = {
   tntRun: { breakMs: 500, startMs: 1000 },                             // 踏んでから消えるまで / START! から消え始めるまで
   // レーザー: 体力 / 1 回のダメージ / 無敵時間 / 速さ (マス毎秒) と出現間隔は [開始時, 終了時]
   laser: { hp: 100, damage: 25, invulnMs: 600, speed: [6, 10], everyMs: [3200, 1500], warnMs: 1200, block: "Red Neon", warnBlock: "Orange Neon" },
+
+  // ---- チーム戦の数値 ----
+  team: { respawnSec: 3, protectMs: 1500 },                            // 復活までの秒数 / 復活直後の無敵時間
+  tug: { pull: 40, suddenPull: 5, suddenSec: 20, clickMs: 60 },        // 勝ちになる差 / 延長で先に押す回数 / 延長の上限 / 連打の最短間隔
+  ctf: { points: 2, suddenSec: 60 },                                   // 先取する点 / 延長の上限
+  teamPvpSafeSec: 3,                                                   // チームPvPの開始直後の無敵時間
+  koth: { suddenSec: 45 },                                             // 延長の上限
+  core: {
+    hp: 10, hitMs: 700, coreMs: 400,                                   // コアの HP / 1 人が続けて削れる間隔 / 1 つのコアが続けて削られる間隔
+    goldEverySec: 4, diamondEverySec: 4,                               // 鉄は毎秒 1。金とダイヤ (中央広場にいる間) は何秒ごとに 1 か
+    killIron: 5, killGold: 2,                                          // キル報酬
+    shopRange: 11, buildHeight: 4,                                     // ショップを使える拠点からの距離 / 建築できる高さ
+  },
 }
 
 
@@ -232,6 +302,7 @@ const CFG = {
 //     ゲームオブジェクトを push するだけで抽選に加わる (書き方は 12 章の実例を参照)
 //       { id, name, category, arena, init, tick, onEliminate, cleanup }      arena は CFG.arenas のキー
 //       任意: prepare, onTimeout, onKill, onHit, rule, timeLimitSec, minPlayers, maxPlayers
+//       チーム戦など: onDeath, onRespawn, onClick, onUse, onBuy, canChange, onChange, onExplode, button
 // ======================================================================
 
 const GAMES_TYPE_A = []   // 一定人数残り
@@ -360,12 +431,12 @@ function soundAll(name, vol, rate) {
 }
 
 // 画面中央の表示。upper は大きい文字、lower は小さい文字。ms 後に自動で消える。
-// size は [upper の文字サイズ, lower の文字サイズ]
+// size は [upper の文字サイズ, lower の文字サイズ]。upper には txt() の配列も渡せる (途中で色を変えたい時)
 function center(pid, upper, lower, ms, color, size) {
   const st = P[pid]
   if (!st) return
   const z = size || [34, 18]
-  setOpt(pid, "middleTextUpper", upper ? [txt(upper, color || COL.white, z[0], true)] : "")
+  setOpt(pid, "middleTextUpper", Array.isArray(upper) ? upper : upper ? [txt(upper, color || COL.white, z[0], true)] : "")
   setOpt(pid, "middleTextLower", lower ? [txt(lower, COL.white, z[1])] : "")
   st.centerUntil = nowMs() + (ms || 2500)
 }
@@ -439,6 +510,7 @@ function ensurePlayer(pid) {
     mode: "lobby", zone: "lobby",
     opt: {}, shopSig: {}, centerUntil: 0,
     tpAt: 0, protectUntil: 0, deathAt: 0, hitBy: null, goalReadyAt: 0, npcAt: 0,
+    team: -1, benched: false,      // team = チーム戦での番号 (TEAMS) / benched = 倒されて、観戦デッキで結果を待っている
     locked: false, cp: 0,          // cp = タワーアスレで到達したチェックポイント (0 = スタート)
   }
   P[pid] = st
@@ -711,10 +783,28 @@ function applyTitle(pid) {
   const st = P[pid]
   if (!st) return
   const t = byId(TITLES, st.save.e)
-  const info = t
-    ? { content: [{ str: "[" + t.name + "] ", style: { color: t.color, fontWeight: "700" } }, { str: st.name, style: { color: COL.white } }] }
-    : null
-  call("setTargetedPlayerSettingForEveryone", pid, "nameTagInfo", info, true)
+  const team = TEAMS[st.team]
+  const tag = (str, color) => ({ str, style: { color, fontWeight: "700" } })
+  const content = []
+  if (team) content.push(tag("[" + team.name + "] ", team.color))
+  if (t) content.push(tag("[" + t.name + "] ", t.color))
+  content.push(team ? tag(st.name, team.color) : { str: st.name, style: { color: COL.white } })
+  call("setTargetedPlayerSettingForEveryone", pid, "nameTagInfo", content.length > 1 ? { content } : null, true)
+}
+
+// チーム戦のチーム。番号の順に割り当てる (2 チーム戦は赤と青だけ)。dye はブロックと防具の色名
+const TEAMS = [
+  { name: "赤", color: "#ff5a5a", rgb: [230, 40, 40], dye: "Red" },
+  { name: "青", color: "#5aa8ff", rgb: [50, 110, 240], dye: "Blue" },
+  { name: "黄", color: "#ffd84a", rgb: [240, 200, 40], dye: "Yellow" },
+  { name: "緑", color: "#62e062", rgb: [80, 220, 80], dye: "Lime" },
+]
+
+// 名札をチームの色にする。-1 で元に戻す
+function setTeam(pid, i) {
+  if (!P[pid] || P[pid].team === i) return
+  P[pid].team = i
+  applyTitle(pid)
 }
 
 const inLobbyArea = (st) => st.zone === "lobby"
@@ -745,12 +835,15 @@ function setMoveLock(pid, on) {
 }
 
 // ゲーム中だけ変えるクライアントオプション。place() でエリアを移す時に必ずここの値へ戻す。
-const GAME_OPTS = { healthRegenAmount: 0.05, cameraTint: null }
+const GAME_OPTS = { healthRegenAmount: 0.05, cameraTint: null, canChange: (pid) => isAdmin(pid) }
 
 function resetGameOpts(pid) {
   const st = P[pid]
   if (!st) return
-  for (const k in GAME_OPTS) if (st.opt[k] !== undefined) setOpt(pid, k, GAME_OPTS[k])
+  for (const k in GAME_OPTS) {
+    const v = GAME_OPTS[k]
+    if (st.opt[k] !== undefined) setOpt(pid, k, typeof v === "function" ? v(pid) : v)
+  }
 }
 
 // お互いの姿を見えなくしている組み合わせ。HIDDEN[a][b] = true なら a と b は見えない
@@ -899,6 +992,10 @@ function buyOrEquip(pid, item, owned, isOn, equip) {
 function onShop(pid, category, key, userInput) {
   const st = P[pid]
   if (!st) return
+  if (category === "core") {       // コア防衛戦の拠点ショップ (コインは使わない)
+    if (M.ctx) runHook(M.ctx.game, "onBuy", M.ctx, pid, key)
+    return
+  }
   if (!st.loaded) {
     shopInfo(pid, "データを読み込み中です。少し待ってからお試しください")
     return
@@ -937,10 +1034,10 @@ function onShop(pid, category, key, userInput) {
 
 
 // ======================================================================
-//  6. 戦闘管理  (同じグループの相手だけ攻撃できる)
+//  6. 戦闘管理  (同じグループの、味方ではない相手だけ攻撃できる)
 // ======================================================================
 
-// COMBAT[pid] = { group, mode }
+// COMBAT[pid] = { group, mode, team }      team が同じ人どうしは攻撃できない (-1 はチームなし)
 //   mode: "damage" 通常戦闘 / "push" ダメージなしで突き飛ばす / "touch" ダメージなしでゲームの onHit を呼ぶ
 const COMBAT = {}
 
@@ -949,11 +1046,14 @@ function setPair(a, b, on) {
   call("setOtherEntitySetting", b, a, "canAttack", on)
 }
 
-function joinCombat(pid, group, mode) {
+const sameTeam = (a, b) => a.team >= 0 && a.team === b.team
+
+function joinCombat(pid, group, mode, team) {
   if (!P[pid]) return
   leaveCombat(pid)
-  for (const q in COMBAT) if (COMBAT[q].group === group) setPair(pid, q, true)
-  COMBAT[pid] = { group, mode: mode || "damage" }
+  const me = { group, mode: mode || "damage", team: typeof team === "number" ? team : -1 }
+  for (const q in COMBAT) if (COMBAT[q].group === group && !sameTeam(COMBAT[q], me)) setPair(pid, q, true)
+  COMBAT[pid] = me
   setOpt(pid, "invincible", false)
 }
 
@@ -967,12 +1067,13 @@ function leaveCombat(pid) {
 }
 
 // onPlayerDamagingOtherPlayer の本体
-function judgeDamage(attacker, victim) {
+function judgeDamage(attacker, victim, withItem) {
   const a = COMBAT[attacker]
   const v = COMBAT[victim]
   if (!v) return "preventDamage"
+  if (M.ctx && (M.ctx.down[attacker] || M.ctx.down[victim])) return "preventDamage"   // 倒されて復活を待っている
   if (attacker === victim) return v.mode === "damage" ? undefined : "preventDamage"
-  if (!a || a.group !== v.group) return "preventDamage"
+  if (!a || a.group !== v.group || sameTeam(a, v)) return "preventDamage"
   const now = nowMs()
   const sa = P[attacker]
   const sv = P[victim]
@@ -981,7 +1082,7 @@ function judgeDamage(attacker, victim) {
   if (sv.zone === "stage" && !(M.ctx && M.ctx.started)) return "preventDamage"   // 開始前演出中は攻撃できない
   sa.protectUntil = 0   // 攻撃したら復活無敵は解除
   sv.hitBy = { pid: attacker, at: now }
-  if (v.mode === "push") {
+  if (v.mode === "push" || (v.mode === "damage" && withItem === "Stick")) {      // ノックバック棒
     if (now - (sv.pushedAt || 0) >= 350) {
       sv.pushedAt = now
       const p = callOr(null, "getPosition", attacker)
@@ -1028,11 +1129,12 @@ function handleDeath(pid, attacker) {
     if (killer) creditKill(killer, pid, CFG.specKillReward, "アリーナでキル")
     st.protectUntil = now + 500
     later(0, () => { if (P[pid] && P[pid].zone === "pvp") place(pid, "pvp") }, "arena")
-  } else if (st.mode === "alive" && M.phase === "PLAY" && M.ctx && M.ctx.started) {
+  } else if (st.mode === "alive" && M.phase === "PLAY" && M.ctx && M.ctx.started && !M.ctx.down[pid]) {
     if (killer) {
       creditKill(killer, pid, CFG.killReward, "本戦でキル")
       runHook(M.ctx.game, "onKill", M.ctx, killer, pid)
     }
+    if (runHook(M.ctx.game, "onDeath", M.ctx, pid, killer) === true) return   // 復活などをゲーム側で処理した
     M.ctx.eliminate(pid, killer ? P[killer].name + " に倒された" : "倒れた")
   }
 }
@@ -1726,7 +1828,10 @@ function roomSpots(key) {
     const m = mazePoints(a)
     return [m.start, m.goal]
   }
-  if (a.start) return [a.start].concat(a.checkpoints || [], [a.goal])
+  if (a.start) {
+    const spots = [a.start].concat(a.checkpoints || [], [a.goal])
+    return a.lanes ? [].concat(...a.lanes.map((z) => spots.map((p) => add3(p, 0, 0, z)))) : spots
+  }
   return a.spawns || [a.center]
 }
 
@@ -1806,6 +1911,27 @@ const RACE_STEPS = [
   [52, 2, -2, 1], [56, 3, 0, 0], [59, 3, 2, 0], [63, 4, 1, 1],
   [74, 4, -1, 0], [78, 4, 1, 1], [82, 5, -1, 0], [85, 5, 1, 0], [89, 4, 0, 1],
 ]
+
+// 最終戦アスレの足場 (1 レーン分)。スタートからの [x, y, z, 半径]
+const FINAL_STEPS = [
+  [6, 0, 0, 1], [11, 1, 1, 1], [15, 1, -1, 0], [18, 1, 0, 0],
+  [29, 2, 1, 1], [33, 2, -1, 0], [36, 3, 0, 0], [40, 3, 2, 1], [45, 3, 0, 1],
+  [57, 4, -1, 1], [61, 4, 1, 0], [64, 5, 0, 0], [67, 5, -2, 0], [71, 4, 0, 1],
+]
+
+// 壁に囲まれた長方形の部屋。floor(dx, dz) と inner(dx, dz, dy) は中心からの位置で決め、null なら標準の床と空気
+function hallRoom(a, hx, hz, height, floor, inner) {
+  const c = floor3(a.center)
+  return [box([c[0] - hx, c[1] - 1, c[2] - hz], [c[0] + hx, c[1] - 1 + height, c[2] + hz], (x, y, z) => {
+    const dx = x - c[0]
+    const dz = z - c[2]
+    const dy = y - c[1] + 1
+    const wall = Math.abs(dx) === hx || Math.abs(dz) === hz
+    if (dy === 0) return wall ? "Obsidian" : floor(dx, dz) || ((Math.abs(dx) + Math.abs(dz)) % 2 ? "Gray Concrete" : "Black Concrete")
+    if (wall) return dy === height ? "Block of Gold" : "Darkstone Bricks"
+    return inner(dx, dz, dy) || "Air"
+  })]
+}
 
 const ROOM_TEMPLATES = {
   bomb: (a) => walledRoom(a, (ax, az, dy) => {
@@ -1902,6 +2028,94 @@ const ROOM_TEMPLATES = {
   },
   laser: (a) => walledRoom(a, () => null),
   finalPvp: (a) => octagonArena(a.center, a.radius, { window: "Glass" }),
+  // 赤 (左) と青 (右) に分かれた細長い部屋。目の高さの光るブロックがボタン、頭上に綱
+  tugOfWar: (a) => hallRoom(a, a.halfX, a.halfZ, 7, (dx, dz) => (dx === 0 ? "White Concrete" : teamBlock(dx < 0 ? 0 : 1, "Concrete")), (dx, dz, dy) => {
+    if (Math.abs(dx) === a.button && dy <= 2) return dy === 2 ? teamBlock(dx < 0 ? 0 : 1, "Neon") : "Obsidian"
+    if (dy === 5 && dz === 0 && Math.abs(dx) <= a.rope) return dx === 0 ? "White Neon" : "Brown Wool"
+    return null
+  }),
+  // 左右対称。両端に旗、間に遮蔽物
+  ctf: (a) => {
+    const f = floor3(a.center)[0] - floor3(a.flags[0])[0]
+    return hallRoom(a, a.halfX, a.halfZ, 5, (dx, dz) => {
+      const ax = Math.abs(dx)
+      if (Math.max(Math.abs(ax - f), Math.abs(dz)) <= 1) return "Block of Gold"
+      if (ax >= a.halfX - 9) return teamBlock(dx < 0 ? 0 : 1, "Concrete")
+      return dx === 0 ? "White Concrete" : null
+    }, (dx, dz, dy) => {
+      const ax = Math.abs(dx)
+      const az = Math.abs(dz)
+      if (ax === f && az === 0 && dy <= 3) return teamBlock(dx < 0 ? 0 : 1, dy === 3 ? "Neon" : "Wool")      // 旗
+      if (ax === 20 && az <= 2 && dy <= 3) return "Darkstone Bricks"
+      if (ax >= 15 && ax <= 16 && az >= 6 && az <= 8 && dy <= 2) return "Dark Red Brick"
+      if (ax === 10 && az <= 3 && dy <= 2) return "Darkstone Bricks"
+      if (ax >= 5 && ax <= 6 && az >= 8 && az <= 9 && dy <= 3) return dy === 3 ? "White Neon" : "Obsidian"
+      if (ax <= 1 && az >= 3 && az <= 4 && dy <= 2) return "Dark Red Brick"
+      return null
+    })
+  },
+  // 柱と壁で通路を作った闘技場
+  teamPvp: (a) => hallRoom(a, a.half, a.half, 5, (dx) => (Math.abs(dx) >= a.half - 5 ? teamBlock(dx < 0 ? 0 : 1, "Concrete") : dx === 0 ? "White Concrete" : null), (dx, dz, dy) => {
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    if (ax === 12 && az <= 3 && dy <= 3) return "Darkstone Bricks"                         // 陣地の前の壁
+    if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 4) return dy === 4 ? "Red Neon" : "Obsidian"
+    if (az === 11 && ax >= 2 && ax <= 9 && dy <= 3) return "Darkstone Bricks"              // 上下の通路
+    if (ax === 13 && az >= 9 && az <= 14 && dy <= 2) return "Dark Red Brick"
+    if (ax <= 3 && ax >= 2 && az <= 2 && dy <= 2) return "Dark Red Brick"
+    if (az === 16 && ax <= 1 && dy <= 2) return "Dark Red Brick"
+    return null
+  }),
+  // 陸続きの正方形。四隅の拠点にコア、中央にダイヤの広場
+  coreDefense: (a) => {
+    const c = floor3(a.center)
+    const team = (dx, dz) => (dx < 0 ? (dz < 0 ? 0 : 3) : dz < 0 ? 2 : 1)
+    const k = Math.abs(floor3(a.cores[0])[0] - c[0])
+    return hallRoom(a, a.half, a.half, 6, (dx, dz) => {
+      const ax = Math.abs(dx)
+      const az = Math.abs(dz)
+      const r = Math.max(ax, az)
+      if (r <= a.plaza) return r === 0 ? "Block of Diamond" : r === a.plaza ? "Light Blue Neon" : "Light Blue Concrete"
+      if (Math.max(Math.abs(ax - k), Math.abs(az - k)) <= 1) return "Block of Gold"
+      return ax >= 9 && az >= 9 ? teamBlock(team(dx, dz), "Concrete") : null
+    }, (dx, dz, dy) => {
+      const ax = Math.abs(dx)
+      const az = Math.abs(dz)
+      if (ax === k && az === k) return dy === 1 ? teamBlock(team(dx, dz), "Neon") : null    // コア
+      if (((ax === 9 && az >= 14 && az <= 18) || (az === 9 && ax >= 14 && ax <= 18)) && dy <= 2) return "Darkstone Bricks"   // 拠点の低い壁
+      if (ax >= 6 && ax <= 7 && az >= 6 && az <= 7 && dy <= 3) return dy === 3 ? "White Neon" : "Obsidian"
+      if (((ax === 12 && az <= 2) || (az === 12 && ax <= 2)) && dy <= 2) return "Dark Red Brick"
+      return null
+    })
+  },
+  // 四隅がスポーン、中央に光る占領エリア
+  koth: (a) => hallRoom(a, a.half, a.half, 5, (dx, dz) => {
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    const r = Math.max(ax, az)
+    if (r <= a.hill) return "White Neon"
+    if (r === a.hill + 1) return "Block of Gold"
+    return ax >= 11 && az >= 11 ? teamBlock(dx < 0 ? (dz < 0 ? 0 : 3) : dz < 0 ? 2 : 1, "Concrete") : null
+  }, (dx, dz, dy) => {
+    const ax = Math.abs(dx)
+    const az = Math.abs(dz)
+    if (ax >= 7 && ax <= 8 && az >= 7 && az <= 8 && dy <= 3) return dy === 3 ? "White Neon" : "Obsidian"
+    if (((ax === 7 && az <= 2) || (az === 7 && ax <= 2)) && dy <= 2) return "Dark Red Brick"
+    if (((ax === 13 && az <= 3) || (az === 13 && ax <= 3)) && dy <= 2) return "Darkstone Bricks"
+    return null
+  }),
+  // 同じ形のコースを 2 本並べる
+  finalParkour: (a) => {
+    const list = []
+    a.lanes.forEach((lane, n) => {
+      const put = (p, half, block) => list.push(platform(add3(p, 0, 0, lane), half, block))
+      put(a.start, 2, () => "Lime Concrete")
+      FINAL_STEPS.forEach((p, i) => put(add3(a.start, p[0], p[1], p[2]), p[3], () => (n ? ["Blue Concrete", "Light Blue Concrete"] : ["Red Concrete", "Orange Concrete"])[i % 2]))
+      for (const p of a.checkpoints) put(p, 2, (r) => (r === 0 ? "Light Blue Neon" : "Light Blue Concrete"))
+      put(a.goal, 2, () => "Block of Gold")
+    })
+    return list
+  },
 }
 
 
@@ -2110,6 +2324,8 @@ function place(pid, zone, pos, face) {
   if (!st) return
   if (zone === "deck" && READY.deck === false) zone = "lobby"
   st.zone = zone
+  st.benched = false
+  if (zone === "lobby") setTeam(pid, -1)
   st.locked = false
   st.hitBy = null
   leaveCombat(pid)
@@ -2158,6 +2374,8 @@ function refreshButtons(pid) {
       list.push({ id: "dg_deck", icon: "eye", keycode: "KeyK", description: "観戦デッキへ戻る" })
     }
   }
+  const g = M.ctx && !M.ctx.over ? M.ctx.game : null
+  if (st.mode === "alive" && st.zone === "stage" && g && g.button) list.push({ id: "dg_game", ...g.button })   // ゲーム専用のボタン
   setOpt(pid, "customButtons", list)
 }
 
@@ -2172,7 +2390,11 @@ function tickZones(now) {
     const p = call("getPosition", pid)
     if (!p) continue
     if (st.zone === "deck") {
-      if (p[1] < CFG.spectatorLobbyPos[1] - 5) place(pid, "deck")
+      if (p[1] < CFG.spectatorLobbyPos[1] - 5) {
+        const bench = st.benched
+        place(pid, "deck")
+        st.benched = bench
+      } else if (st.benched) continue      // 結果待ちの人は、アスレや PvP へは行かない
       else if (onPad(p, CFG.pads.deckToParkour, 1.5)) {
         st.cp = 0
         place(pid, "parkour")
@@ -2727,6 +2949,7 @@ function startRound() {
 
   const teams = x.category === "TEAM2" ? makeTeams(2) : x.category === "TEAM4" ? makeTeams(4) : null
   const ctx = makeCtx(x, teams)
+  if (teams) teams.forEach((t, i) => { for (const pid of t) setTeam(pid, i) })
   M.ctx = ctx
   M.phase = "starting"
   for (const pid of M.alive) {
@@ -2754,6 +2977,7 @@ function startRound() {
   const rule = typeof x.game.rule === "function" ? guard("rule", () => x.game.rule(ctx), "") : x.game.rule || ""
   sayAll("[" + (STEP_NAME[x.step] || "第" + M.round + "ゲーム") + "] " + x.game.name + (rule ? "  -  " + rule : ""), COL.red)
   ctx.ruleText = rule
+  if (teams) teams.forEach((t, i) => sayAll("[" + TEAMS[i].name + "チーム] " + t.map(ctx.name).join(", "), TEAMS[i].color))
   for (const pid of M.alive) setMoveLock(pid, true)
   refreshBetShop()
 }
@@ -2768,8 +2992,8 @@ function makeCtx(x, teams) {
     startAt: now + CFG.startingSec * 1000, started: false, countShown: -1,
     endAt: x.category === "A" ? x.target : x.isFinal ? 1 : 2,   // この人数になったら終了
     floor: x.category === "A" ? x.target : x.isFinal ? 1 : 2,   // これより下には減らさない
-    pending: {}, spawnOf: {}, outNames: [], over: false, cleared: false, tickErrors: 0,
-    ruleText: "", status: "", statusOf: {},
+    pending: {}, down: {}, extraMs: 0, spawnOf: {}, outNames: [], over: false, cleared: false, tickErrors: 0,
+    ruleText: "", status: "", statusOf: {}, hudDirty: false,
 
     now: () => nowMs(),
     elapsed: () => nowMs() - ctx.startAt,          // START! からの経過ミリ秒
@@ -2785,9 +3009,10 @@ function makeCtx(x, teams) {
     },
     teleport: (pid, pos, face) => teleport(pid, pos, face),
     give: (pid, items) => giveKit(pid, items),
-    // mode: "damage" 通常戦闘 / "push" 突き飛ばし / "touch" 殴ると onHit(ctx, 殴った人, 殴られた人)。group を分けるとチームごとに味方を攻撃できなくなる
+    // mode: "damage" 通常戦闘 / "push" 突き飛ばし / "touch" 殴ると onHit(ctx, 殴った人, 殴られた人)
+    // チーム戦では、味方への攻撃は自動で無効になる
     enableCombat(pids, mode, group) {
-      for (const pid of pids) joinCombat(pid, group || "main", mode || "damage")
+      for (const pid of pids) joinCombat(pid, group || "main", mode || "damage", ctx.teamOf(pid))
     },
     disableCombat(pids) {
       for (const pid of pids || M.alive) leaveCombat(pid)
@@ -2796,6 +3021,22 @@ function makeCtx(x, teams) {
     eliminate(pid, reason, rank) {
       if (ctx.over || ctx.pending[pid] || M.alive.indexOf(pid) < 0) return
       ctx.pending[pid] = { reason: reason || "", rank: typeof rank === "number" ? rank : 0 }
+    },
+    // チーム戦で倒された時の処理 (onDeath から呼び、onDeath は true を返す)。
+    // respawnSec 秒後に自陣で復活して onRespawn(ctx, pid) を呼ぶ。0 ならラウンドの終わりまで観戦デッキで待つ (チームが勝てば生存)
+    // text = [大きい文字, 小さい文字] で、待っている間の表示を変えられる
+    knockDown(pid, respawnSec, text) {
+      const old = ctx.down[pid]
+      if (old && (!old.until || respawnSec)) return
+      ctx.down[pid] = { until: respawnSec ? nowMs() + respawnSec * 1000 : 0, at: nowMs(), moved: false, shown: -1, text }
+    },
+    active: () => ctx.players().filter((pid) => !ctx.down[pid]),                    // 今動ける人
+    // チームごとの残り人数に数える人 (復活を待っている人は含む。もう復活しない人は含まない)
+    standing: (i) => teams[i].filter((pid) => P[pid] && M.alive.indexOf(pid) >= 0 && !(ctx.down[pid] && !ctx.down[pid].until)),
+    // 制限時間を今から sec 秒後までに延ばす (サドンデス)。その時間も切れたら onTimeout がもう一度呼ばれる
+    extend(sec) {
+      ctx.extraMs = ctx.elapsed() + sec * 1000 - (ctx.game.timeLimitSec || 180) * 1000
+      ctx.timedOut = false
     },
     // order (良い順の pid) の上位 targetSurvivors 人だけを残し、ほかは脱落させる
     keepTop(order, reason) {
@@ -2824,7 +3065,12 @@ function makeCtx(x, teams) {
     tell(pid, upper, lower, ms, color, size) { center(pid, upper, lower, ms, color, size) },
     chat: (message, color) => sayAll(message, color),
     sound: (name, vol, rate) => soundRoom(name, vol, rate),
-    setStatus(text) { ctx.status = text },                      // 右側の情報欄 (全員)
+    // 右側の情報欄 (全員)。[文字, 色] の配列を渡すと、複数の行を色分けして出せる
+    setStatus(text) {
+      if (JSON.stringify(ctx.status) === JSON.stringify(text)) return
+      ctx.status = text
+      ctx.hudDirty = true
+    },
     setStatusOf(pid, text) { ctx.statusOf[pid] = text || "" },   // 右側の情報欄 (その人だけに追加する行。空で消える)
     setCells: (cells, block) => setCells(cells, block),
     fill: (min, max, block) => call("setBlockRect", min, max, block),   // 直方体をまとめて置く
@@ -2877,6 +3123,7 @@ function tickPlay(now, ms) {
   if (!ctx.started) {
     tickStarting(ctx, now)
   } else {
+    tickDown(ctx, now)
     try {
       if (typeof ctx.game.tick === "function") ctx.game.tick(ctx, ms)
       ctx.tickErrors = 0
@@ -2884,10 +3131,46 @@ function tickPlay(now, ms) {
       logError("game " + ctx.game.id + ".tick", e)
       ctx.tickErrors++
     }
-    const limit = (ctx.game.timeLimitSec || 180) * 1000
+    const limit = (ctx.game.timeLimitSec || 180) * 1000 + ctx.extraMs
     if (!ctx.cleared && (ctx.tickErrors >= 40 || now - ctx.startAt >= limit)) resolveTimeout(ctx)
   }
   resolveEliminations(ctx)
+}
+
+// チーム戦で倒された人を動かす。復活を待つ人は自陣で足止めし、復活しない人は観戦デッキへ送る
+function tickDown(ctx, now) {
+  for (const pid of Object.keys(ctx.down)) {
+    const d = ctx.down[pid]
+    const st = P[pid]
+    if (!st || M.alive.indexOf(pid) < 0) {
+      delete ctx.down[pid]
+      continue
+    }
+    if (!d.moved) {
+      d.moved = true
+      if (d.until) {
+        place(pid, "stage", ctx.spawnOf[pid][0], ctx.spawnOf[pid][1])
+        setMoveLock(pid, true)
+      } else {
+        place(pid, "deck")
+        st.benched = true
+        const text = d.text || ["倒された", "チームが勝てば生き残れる"]
+        center(pid, text[0], text[1], 3500, COL.gold, [48, 24])
+      }
+    }
+    if (!d.until) continue
+    const left = Math.ceil((d.until - now) / 1000)
+    if (left > 0) {
+      if (left !== d.shown) center(pid, (d.text ? d.text[0] : "復活まで") + " " + left, d.text ? d.text[1] : "", 1100, COL.gold, [56, 24])
+      d.shown = left
+      continue
+    }
+    delete ctx.down[pid]
+    setMoveLock(pid, false)
+    clearCenter(pid)
+    st.protectUntil = now + CFG.team.protectMs
+    runHook(ctx.game, "onRespawn", ctx, pid)
+  }
 }
 
 // 開始前演出 (全ゲーム共通)。5-4 秒前: ゲーム名とルール / 3, 2, 1 / START! で移動と攻撃を解禁
@@ -2904,6 +3187,9 @@ function tickStarting(ctx, now) {
         soundRoom("beep", 0.6, 1)
       } else if (first) {
         centerRoom("【" + ctx.game.name + "】", ctx.ruleText, (CFG.startingSec - 3) * 1000 + 100, COL.gold, [BIG.title(ctx.game.name), BIG.rule])
+        if (ctx.teams) ctx.teams.forEach((t, i) => {
+          for (const pid of t) center(pid, "【" + ctx.game.name + "】", ctx.ruleText + "\nあなたは " + TEAMS[i].name + "チーム", (CFG.startingSec - 3) * 1000 + 100, TEAMS[i].color, [BIG.title(ctx.game.name), BIG.rule])
+        })
         soundRoom("ominousBellHit", 0.6, 1.2)
       }
     }
@@ -2929,14 +3215,16 @@ function resolveTimeout(ctx) {
     ctx.timedOut = true
     runHook(ctx.game, "onTimeout", ctx)
     if (ctx.cleared || Object.keys(ctx.pending).length) return
+    if (!ctx.timedOut && ctx.tickErrors < 40) return      // ctx.extend() でサドンデスに入った
+    ctx.timedOut = true
   }
   const alive = shuffled(ctx.players())
   if (ctx.category === "B") {
     ctx.finish()
   } else if (ctx.teams) {
-    const scores = ctx.teams.map((_, i) => ctx.teamScore[i] || 0)
-    const best = Math.max(...scores)
-    ctx.finishTeams(pickRandom(scores.map((s, i) => (s === best ? i : -1)).filter((i) => i >= 0)))
+    // 2 チーム戦は上位 1 チーム、4 チーム戦は上位 2 チームが残る (同点はランダム)
+    const order = shuffled(ctx.teams.map((_, i) => i)).sort((a, b) => ctx.teamScore[b] - ctx.teamScore[a])
+    ctx.finishTeams(order.slice(0, ctx.teams.length / 2))
   } else {
     // 得点が低い順、同点なら体力が低い順、それも同じならランダム
     const key = (pid) => (ctx.score[pid] || 0) * 1000 + callOr(0, "getHealth", pid)
@@ -2978,6 +3266,7 @@ function knockOut(ctx, pid, reason, rank) {
   soundAll("cannonFire1", 0.4, 0.8)
   if (!st) return
   st.mode = "spectator"
+  setTeam(pid, -1)
   place(pid, "deck")
   center(pid, "脱落", ctx.isFinal ? "準優勝です" : "観戦エリアで優勝予想ベットに参加できます", 4000, COL.red)
 }
@@ -3113,9 +3402,13 @@ function updateHud(pid) {
     L.push(txt(title + "\n", COL.gold, 15, true))
     L.push(txt("ラウンド " + Math.min(M.round, M.maxRounds) + " / 最大 " + M.maxRounds + "\n", COL.white, 13))
     L.push(txt("生存者 " + M.alive.length + " 人" + (c && c.category === "A" ? "  (残り" + c.targetSurvivors + "人で終了)" : "") + "\n", COL.white, 14))
-    if (c && c.status && inRound()) L.push(txt(c.status + "\n", COL.blue, 14))
+    const team = c && c.teams && inRound() ? TEAMS[c.teamOf(pid)] : null
+    if (team) L.push(txt("あなたは " + team.name + "チーム\n", team.color, 15, true))
+    if (c && c.status && inRound()) {
+      for (const line of Array.isArray(c.status) ? c.status : [[c.status, COL.blue]]) L.push(txt(line[0] + "\n", line[1], 14, !!team))
+    }
     if (c && c.statusOf[pid] && inRound()) L.push(txt(c.statusOf[pid] + "\n", COL.gold, 15, true))
-    const role = st.mode === "alive" ? ["生存中", COL.green] : st.mode === "waiting" ? ["ロビーで待機中", COL.gray] : ["観戦中", COL.red]
+    const role = st.benched ? ["倒された (結果待ち)", COL.gray] : st.mode === "alive" ? ["生存中", COL.green] : st.mode === "waiting" ? ["ロビーで待機中", COL.gray] : ["観戦中", COL.red]
     L.push(txt(role[0] + "\n", role[1], 14, true))
     if (st.mode !== "alive") {
       const bets = BETS.list.filter((b) => b.dbId === st.dbId && M.alive.indexOf(b.target) >= 0)
@@ -3137,6 +3430,8 @@ function updateHud(pid) {
 //  12. ゲーム本体
 //      タイプ A : 爆弾ゲーム / 横型アスレチックレース / ノックアウト / 自動生成迷路 / PvPサバイバル
 //      タイプ B : だるまさんがころんだ / カラーダッシュ / ステルス〇×ゲーム / TNTラン / レーザー回避
+//      2 チーム : 綱引き / キャプチャー・ザ・フラッグ / チームPvP
+//      4 チーム : コア防衛戦 / キング・オブ・ザ・ヒル
 //      最終戦   : 1対1 PvP / 1対1 アスレチックレース
 // ======================================================================
 
@@ -3179,7 +3474,7 @@ function returnFallen(ctx) {
   }
 }
 
-const secondsLeft = (ctx) => Math.max(0, Math.ceil(ctx.game.timeLimitSec - ctx.elapsed() / 1000))
+const secondsLeft = (ctx) => Math.max(0, Math.ceil(ctx.game.timeLimitSec + (ctx.extraMs - ctx.elapsed()) / 1000))
 
 // ---- 先着順のゲーム (レースと迷路) の共通処理 ----
 function goalIn(ctx, pid) {
@@ -3312,11 +3607,16 @@ const PARKOUR_RACE = {
     const a = ctx.arena
     ctx.data.goal = []       // ゴールした順の pid
     ctx.data.cp = {}         // pid -> 到達したチェックポイント数
-    for (const pid of ctx.players()) {
+    ctx.data.lane = {}       // pid -> 自分のレーンの z のずれ (レーンのない部屋では 0)
+    shuffled(ctx.players()).forEach((pid, i) => {
       ctx.data.cp[pid] = 0
-      ctx.spawn(pid, add3(a.start, jitter(a.startSpread[0]), 0, jitter(a.startSpread[1])), [a.goal[0] - a.start[0], 0, a.goal[2] - a.start[2]])
-    }
+      ctx.data.lane[pid] = a.lanes ? a.lanes[i % a.lanes.length] : 0
+      ctx.spawn(pid, add3(this.on(ctx, pid, a.start), jitter(a.startSpread[0]), 0, jitter(a.startSpread[1])), [a.goal[0] - a.start[0], 0, a.goal[2] - a.start[2]])
+    })
   },
+
+  // 座標を自分のレーンに合わせる
+  on: (ctx, pid, p) => add3(p, 0, 0, ctx.data.lane[pid] || 0),
 
   tick(ctx) {
     const a = ctx.arena
@@ -3328,19 +3628,20 @@ const PARKOUR_RACE = {
       if (!p) continue
       const done = d.goal.indexOf(pid) >= 0
       if (p[1] < a.fallY) {
-        const back = done ? a.goal : d.cp[pid] ? a.checkpoints[d.cp[pid] - 1] : ctx.spawnOf[pid][0]
-        ctx.teleport(pid, back, [a.goal[0] - back[0] || 1, 0, a.goal[2] - back[2]])
+        const goal = this.on(ctx, pid, a.goal)
+        const back = done ? goal : d.cp[pid] ? this.on(ctx, pid, a.checkpoints[d.cp[pid] - 1]) : ctx.spawnOf[pid][0]
+        ctx.teleport(pid, back, [goal[0] - back[0] || 1, 0, goal[2] - back[2]])
         sound(pid, "fallsmall", 0.5, 1)
         continue
       }
       if (done) continue
-      const reached = a.checkpoints.findIndex((c, i) => i >= d.cp[pid] && touch(p, c))
+      const reached = a.checkpoints.findIndex((c, i) => i >= d.cp[pid] && touch(p, this.on(ctx, pid, c)))
       if (reached >= 0) {
         d.cp[pid] = reached + 1
         ctx.tell(pid, "チェックポイント " + d.cp[pid] + "/" + a.checkpoints.length, "", 1500, COL.green, [40, 20])
         ctx.setStatusOf(pid, "チェックポイント " + d.cp[pid] + "/" + a.checkpoints.length)
         sound(pid, "levelup", 0.5, 1.3)
-      } else if (touch(p, a.goal)) {
+      } else if (touch(p, this.on(ctx, pid, a.goal))) {
         goalIn(ctx, pid)
         ctx.rewardGoal(pid)
         if (!raceOpen(ctx)) return
@@ -3352,7 +3653,7 @@ const PARKOUR_RACE = {
   onTimeout(ctx) {
     const d = ctx.data
     const dist = {}
-    for (const pid of ctx.players()) dist[pid] = flatDist(ctx.position(pid) || ctx.arena.start, ctx.arena.goal)
+    for (const pid of ctx.players()) dist[pid] = flatDist(ctx.position(pid) || ctx.arena.start, this.on(ctx, pid, ctx.arena.goal))
     raceTimeout(ctx, (x, y) => d.cp[y] - d.cp[x] || dist[x] - dist[y])
   },
 
@@ -4205,8 +4506,815 @@ GAMES_TYPE_B.push({
   },
 })
 
-// ---- GAMES_FINAL : 1 対 1 PvP ----
-const FINAL_KIT = [[0, "Iron Sword"], [1, "Iron Bow"], [2, "Arrow", 16], ...IRON_ARMOR]
+// ---- チーム戦の共通部品 ----
+const SPREAD = [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [1.5, 1.5], [-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]]
+
+// 自分のチームの陣地へ、少しずつずらして配置する (復活地点も同じ場所)
+function spawnTeams(ctx) {
+  const c = ctx.arena.center
+  ctx.teams.forEach((t, i) => t.forEach((pid, n) => {
+    const d = SPREAD[n % SPREAD.length]
+    const pos = add3(ctx.arena.spawns[i], d[0], 0, d[1])
+    ctx.spawn(pid, pos, [c[0] - pos[0], 0, c[2] - pos[2]])
+  }))
+}
+
+// チームの色の防具 (一番軽い防具)
+const teamArmor = (i) => ["Helmet", "Chestplate", "Gauntlets", "Leggings", "Boots"].map((part, n) => [46 + n, TEAMS[i].dye + " Wood " + part])
+const teamBlock = (i, kind) => TEAMS[i].dye + " " + kind
+const countBy = (list, i, team) => list.filter((pid) => team(pid) === i).length
+
+// 部屋の外へ落ちた人を自陣へ戻し、残り人数のあるチームの番号を返す
+function teamsLeft(ctx) {
+  returnFallen(ctx)
+  return ctx.teams.map((_, i) => i).filter((i) => ctx.standing(i).length > 0)
+}
+
+function winTeam(ctx, i, why) {
+  if (ctx.cleared) return
+  ctx.announce(TEAMS[i].name + "チームの勝利！", why || "", 2500, TEAMS[i].color, [64, 26])
+  ctx.chat("[勝利] " + TEAMS[i].name + "チーム" + (why ? "  (" + why + ")" : ""), TEAMS[i].color)
+  ctx.sound("trumpetFlare", 0.6, 1)
+  ctx.finishTeams(i)
+}
+
+function suddenDeath(ctx, text, sec) {
+  ctx.extend(sec)
+  ctx.announce("サドンデス！", text, 2500, COL.red, [76, 28])
+  ctx.chat("[サドンデス] " + text, COL.red)
+  ctx.sound("ominousBellHit", 0.8, 0.8)
+}
+
+// ---- GAMES_TEAM_2 (1) : 綱引き ----
+// 押されたブロックがどちらのチームのボタンか (ボタンでなければ -1)
+function tugButton(a, pos) {
+  const c = floor3(a.center)
+  if (pos[1] !== c[1] + 1 || Math.abs(pos[2] - c[2]) >= a.halfZ) return -1
+  const dx = pos[0] - c[0]
+  return dx === -a.button ? 0 : dx === a.button ? 1 : -1
+}
+
+const tugRope = (a) => {
+  const c = floor3(a.center)
+  return [[c[0] - a.rope, c[1] + 4, c[2]], [c[0] + a.rope, c[1] + 4, c[2]]]
+}
+
+// 綱ゲージ。優勢なチームの側へ真ん中の印が動く
+function tugBar(d, size) {
+  const at = clamp(Math.round(10 - ((d.push[0] - d.push[1]) / CFG.tug.pull) * 10), 0, 20)
+  const t = (str, color) => txt(str, color, size, true)
+  return [t("赤 [", TEAMS[0].color), t("=".repeat(at), TEAMS[0].color), t("|", COL.white), t("=".repeat(20 - at), TEAMS[1].color), t("] 青", TEAMS[1].color)]
+}
+
+GAMES_TEAM_2.push({
+  id: "tug_of_war",
+  name: "綱引き",
+  category: "TEAM2",
+  arena: "tugOfWar",
+  timeLimitSec: 30,
+  rule: "自分の陣地のボタンを連打して綱を引け！ 30秒勝負！",
+
+  init(ctx) {
+    ctx.data = { push: [0, 0], win: -1, sudden: false, at: {}, shown: "", drawAt: ctx.startAt + 700, mark: 0 }
+    spawnTeams(ctx)
+  },
+
+  // ボタンを 1 回叩くごとに、綱が自陣側へ 1 動く
+  onClick(ctx, pid, pos) {
+    const d = ctx.data
+    const i = tugButton(ctx.arena, pos)
+    const now = ctx.now()
+    if (i < 0 || i !== ctx.teamOf(pid) || d.win >= 0 || now - (d.at[pid] || 0) < CFG.tug.clickMs) return
+    d.at[pid] = now
+    d.push[i]++
+    sound(pid, "uiClick", 0.4, 1.2)
+    if (d.sudden ? d.push[i] >= CFG.tug.suddenPull : d.push[i] - d.push[1 - i] >= CFG.tug.pull) d.win = i
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    const left = teamsLeft(ctx)
+    if (left.length === 1) return winTeam(ctx, left[0], "相手チームがいなくなった")
+    const diff = d.push[0] - d.push[1]
+    // 頭上の綱の印も動かす
+    const mark = d.sudden ? d.mark : clamp(Math.round((diff / CFG.tug.pull) * ctx.arena.rope), -ctx.arena.rope, ctx.arena.rope)
+    if (mark !== d.mark) {
+      const [a] = tugRope(ctx.arena)
+      const cell = (m) => [[a[0] + ctx.arena.rope - m, a[1], a[2]]]
+      ctx.setCells(cell(d.mark), "Brown Wool")
+      ctx.setCells(cell(mark), "White Neon")
+      d.mark = mark
+    }
+    if (d.win >= 0) return winTeam(ctx, d.win, d.sudden ? "サドンデスを制した" : "綱を引き切った")
+    const text = d.sudden ? "赤 " + d.push[0] + " / " + CFG.tug.suddenPull + "    青 " + d.push[1] + " / " + CFG.tug.suddenPull : ""
+    ctx.setStatus([
+      d.sudden ? ["サドンデス  " + text, COL.red] : [tugBar(d).map((q) => q.str).join(""), COL.white],
+      ["赤 " + d.push[0] + " 回  青 " + d.push[1] + " 回", COL.white], ["残り " + secondsLeft(ctx) + " 秒", COL.blue],
+    ])
+    const key = d.push.join() + secondsLeft(ctx)
+    if (key === d.shown || ctx.now() < d.drawAt) return      // 最初は START! を見せる。その後は 1 秒に 6 回まで書き換える
+    d.shown = key
+    d.drawAt = ctx.now() + 150
+    ctx.announce(d.sudden ? text : tugBar(d, 44), "残り " + secondsLeft(ctx) + " 秒  光るボタンを連打！", 1300, COL.red, [44, 24])
+  },
+
+  // 時間切れは優勢なチームの勝ち。同点なら、先に 5 回押した方の勝ち
+  onTimeout(ctx) {
+    const d = ctx.data
+    if (d.push[0] !== d.push[1]) return winTeam(ctx, d.push[0] > d.push[1] ? 0 : 1, "綱を多く引いた")
+    if (d.sudden) return winTeam(ctx, pickRandom([0, 1]), "同点のため抽選")
+    d.sudden = true
+    d.push = [0, 0]
+    suddenDeath(ctx, "先に" + CFG.tug.suddenPull + "回押したチームの勝ち", CFG.tug.suddenSec)
+  },
+
+  onEliminate(ctx, pid, reason) {},
+  cleanup(ctx) { buildStage("tugOfWar", [ropeRegion(ctx.arena)]) },
+})
+
+// 綱を最初の位置に張る
+function ropeRegion(a) {
+  const [min, max] = tugRope(a)
+  return box(min, max, (x) => (x === min[0] + a.rope ? "White Neon" : "Brown Wool"))
+}
+
+// ---- GAMES_TEAM_2 (2) : キャプチャー・ザ・フラッグ ----
+// 陣地に立つ旗 (3 段のブロック)
+function flagCells(a, i) {
+  const c = floor3(a.flags[i])
+  return [c, [c[0], c[1] + 1, c[2]], [c[0], c[1] + 2, c[2]]]
+}
+
+const flagRegions = (a) => a.flags.map((_, i) => {
+  const cells = flagCells(a, i)
+  return box(cells[0], cells[2], (x, y) => teamBlock(i, y === cells[2][1] ? "Neon" : "Wool"))
+})
+
+const flagName = (i) => TEAMS[i].name + "の旗"
+
+function removeFlagMark(ctx, f) {
+  if (f.ent) call("deleteMeshEntity", f.ent)
+  f.ent = null
+  if (f.by && P[f.by]) {
+    call("updateEntityNodeMeshAttachment", f.by, "HeadMesh", null)
+    ctx.setStatusOf(f.by, "")
+  }
+  f.by = null
+}
+
+// 旗を奪う (落ちている旗の引き継ぎも同じ)
+function takeFlag(ctx, i, pid) {
+  const f = ctx.data.flags[i]
+  if (f.state === "home") ctx.setCells(flagCells(ctx.arena, i), "Air")
+  removeFlagMark(ctx, f)
+  f.state = "carried"
+  f.by = pid
+  call("updateEntityNodeMeshAttachment", pid, "HeadMesh", "BloxdBlock", { blockName: teamBlock(i, "Wool"), size: 0.5 }, [0, 1, 0], [0, 0, 0])
+  ctx.setStatusOf(pid, flagName(i) + "を運搬中")
+  ctx.tell(pid, flagName(i) + "を奪った！", "自陣の旗まで持ち帰れ！", 2500, COL.gold, [52, 26])
+  ctx.chat("[旗] " + ctx.name(pid) + " が" + flagName(i) + "を奪った！", TEAMS[1 - i].color)
+  ctx.sound("trumpetFlare", 0.5, 1.2)
+}
+
+// 旗持ちが倒された: その場に落とす
+function dropFlag(ctx, i, pos) {
+  const f = ctx.data.flags[i]
+  const a = ctx.arena
+  const c = a.center
+  const inside = pos && pos[1] >= c[1] - 1 && Math.abs(pos[0] - c[0]) < a.halfX && Math.abs(pos[2] - c[2]) < a.halfZ
+  if (!inside) return returnFlag(ctx, i, null)
+  removeFlagMark(ctx, f)
+  f.state = "dropped"
+  f.pos = pos.slice()
+  const rgb = TEAMS[i].rgb
+  f.ent = call("attemptCreateMeshEntity", "Box", { width: 0.4, height: 1.6, depth: 0.4, diffuseColor: rgb, emissiveColor: rgb, autoRotate: true, hideDist: 80 }, flagName(i)) || null
+  if (f.ent) call("setPosition", f.ent, pos[0], pos[1] + 0.8, pos[2])
+  ctx.chat("[旗] " + flagName(i) + "が落ちた！", COL.gray)
+}
+
+// 旗を自陣へ戻す
+function returnFlag(ctx, i, pid) {
+  const f = ctx.data.flags[i]
+  removeFlagMark(ctx, f)
+  f.state = "home"
+  f.pos = ctx.arena.flags[i]
+  // 旗の場所に立っている人は、ブロックに埋まらないように隣へよける
+  for (const q of ctx.active()) {
+    const p = ctx.position(q)
+    if (p && flatDist(p, f.pos) < 1.2) ctx.teleport(q, add3(f.pos, f.pos[0] < ctx.arena.center[0] ? 1.6 : -1.6, 0, 0))
+  }
+  flagCells(ctx.arena, i).forEach((cell, n) => ctx.setCells([cell], teamBlock(i, n === 2 ? "Neon" : "Wool")))
+  ctx.chat("[旗] " + flagName(i) + "が自陣へ戻った" + (pid ? "  (" + ctx.name(pid) + ")" : ""), TEAMS[i].color)
+}
+
+// 旗の場所を画面の矢印で示す。旗持ちには、持ち帰る場所を示す
+function flagArrows(ctx) {
+  const d = ctx.data
+  for (const pid of ctx.players()) {
+    const t = ctx.teamOf(pid)
+    d.flags.forEach((f, i) => {
+      const mine = f.by === pid
+      const pos = mine ? ctx.arena.flags[t] : f.pos
+      const text = mine ? "ここへ持ち帰る" : flagName(i) + (f.state === "carried" ? " (運搬中)" : f.state === "dropped" ? " (落下中)" : "")
+      const key = floor3(pos).join() + text
+      const id = pid + "/" + i
+      if (d.arrows[id] === key) return
+      d.arrows[id] = key
+      call("setDirectionArrow", pid, "dg_flag" + i, add3(pos, 0, 3, 0), text, true, { color: TEAMS[i].color })
+    })
+  }
+}
+
+function equipCtf(ctx, pid) {
+  ctx.give(pid, [[0, "Iron Sword"], [1, "Iron Bow"], [2, "Arrow", 8], ...teamArmor(ctx.teamOf(pid))])
+  ctx.enableCombat([pid], "damage")
+}
+
+GAMES_TEAM_2.push({
+  id: "capture_the_flag",
+  name: "キャプチャー・ザ・フラッグ",
+  category: "TEAM2",
+  arena: "ctf",
+  timeLimitSec: 120,
+  rule: "敵の旗を自陣へ持ち帰れ！ 2ポイント先取！",
+
+  prepare(arena) { buildStage("ctf", flagRegions(arena)) },
+
+  init(ctx) {
+    ctx.data = { flags: ctx.arena.flags.map((pos) => ({ state: "home", by: null, pos, ent: null })), last: {}, arrows: {}, kills: [0, 0], sudden: false, n: 0 }
+    spawnTeams(ctx)
+    for (const pid of ctx.players()) equipCtf(ctx, pid)
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    const a = ctx.arena
+    const left = teamsLeft(ctx)
+    if (left.length === 1) return winTeam(ctx, left[0], "相手チームがいなくなった")
+    const near = (p, q, r) => flatDist(p, q) <= r && Math.abs(p[1] - q[1]) <= 3
+    for (const pid of ctx.active()) {
+      const p = ctx.position(pid)
+      if (!p) continue
+      d.last[pid] = p
+      const t = ctx.teamOf(pid)
+      const own = d.flags[t]
+      const foe = d.flags[1 - t]
+      if (foe.by === pid) foe.pos = p
+      if (own.state === "dropped" && near(p, own.pos, a.touch)) returnFlag(ctx, t, pid)
+      if (foe.state !== "carried" && near(p, foe.pos, a.touch)) takeFlag(ctx, 1 - t, pid)
+      if (foe.by === pid && own.state === "home" && near(p, a.flags[t], a.touch + 0.6)) {
+        this.score(ctx, t, pid)
+        if (ctx.cleared) return
+      }
+    }
+    if (d.n++ % 5 === 0) flagArrows(ctx)
+    const where = (i) => flagName(i) + ": " + (d.flags[i].state === "home" ? "自陣" : d.flags[i].state === "carried" ? ctx.name(d.flags[i].by) + " が運搬中" : "落ちている")
+    ctx.setStatus([
+      ["赤 " + ctx.teamScore[0] + "  -  " + ctx.teamScore[1] + " 青" + (d.sudden ? "  サドンデス" : "  (" + CFG.ctf.points + "点先取)"), COL.white],
+      [where(0), TEAMS[0].color], [where(1), TEAMS[1].color], ["残り " + secondsLeft(ctx) + " 秒", COL.blue],
+    ])
+  },
+
+  score(ctx, t, pid) {
+    ctx.teamScore[t]++
+    returnFlag(ctx, 1 - t, null)
+    ctx.chat("[得点] " + TEAMS[t].name + "チーム  " + ctx.name(pid) + " が旗を持ち帰った！  赤 " + ctx.teamScore[0] + " - " + ctx.teamScore[1] + " 青", TEAMS[t].color)
+    if (ctx.teamScore[t] >= CFG.ctf.points || ctx.data.sudden) return winTeam(ctx, t, "旗を持ち帰った")
+    ctx.announce(TEAMS[t].name + "チーム 1ポイント！", "赤 " + ctx.teamScore[0] + " - " + ctx.teamScore[1] + " 青", 2500, TEAMS[t].color, [60, 34])
+    ctx.sound("levelup", 0.7, 1)
+  },
+
+  // 旗のブロックを叩いても (右クリックでも) 奪える
+  onClick(ctx, pid, pos) {
+    const i = 1 - ctx.teamOf(pid)
+    const p = ctx.position(pid)
+    const hit = flagCells(ctx.arena, i).some((c) => c[0] === pos[0] && c[1] === pos[1] && c[2] === pos[2])
+    if (hit && p && ctx.data.flags[i].state === "home" && flatDist(p, ctx.arena.flags[i]) <= 6) takeFlag(ctx, i, pid)
+  },
+
+  onDeath(ctx, pid, killer) {
+    const t = ctx.teamOf(pid)
+    if (killer) ctx.data.kills[1 - t]++
+    if (ctx.data.flags[1 - t].by === pid) dropFlag(ctx, 1 - t, ctx.position(pid) || ctx.data.last[pid])
+    ctx.knockDown(pid, CFG.team.respawnSec)
+    return true
+  },
+
+  onRespawn(ctx, pid) { equipCtf(ctx, pid) },
+
+  // 時間切れは点の多いチームの勝ち。同点なら、先に 1 点取った方の勝ち
+  onTimeout(ctx) {
+    const [r, b] = ctx.teamScore
+    if (r !== b) return winTeam(ctx, r > b ? 0 : 1, "ポイント差")
+    const k = ctx.data.kills
+    if (ctx.data.sudden) return winTeam(ctx, k[0] === k[1] ? pickRandom([0, 1]) : k[0] > k[1] ? 0 : 1, k[0] === k[1] ? "同点のため抽選" : "キル数の差")
+    ctx.data.sudden = true
+    suddenDeath(ctx, "先に1ポイント取ったチームの勝ち", CFG.ctf.suddenSec)
+  },
+
+  // 旗持ちが退出した時も、その場に落とす
+  onEliminate(ctx, pid, reason) {
+    if (ctx.cleared) return
+    ctx.data.flags.forEach((f, i) => { if (f.by === pid) dropFlag(ctx, i, ctx.data.last[pid]) })
+  },
+
+  cleanup(ctx) {
+    for (const f of ctx.data.flags || []) removeFlagMark(ctx, f)
+    for (const pid of new Set(Object.keys(ctx.data.arrows || {}).map((k) => k.slice(0, k.lastIndexOf("/"))))) {
+      if (P[pid]) call("clearDirectionArrow", pid, null)
+    }
+    buildStage("ctf", flagRegions(ctx.arena))
+  },
+})
+
+// ---- GAMES_TEAM_2 (3) : チームPvP ----
+GAMES_TEAM_2.push({
+  id: "team_pvp",
+  name: "チームPvP",
+  category: "TEAM2",
+  arena: "teamPvp",
+  timeLimitSec: 120,
+  rule: "相手チームを全滅させろ！ 復活なし！",
+
+  init(ctx) {
+    ctx.data = { fighting: false }
+    spawnTeams(ctx)
+    for (const pid of ctx.players()) ctx.give(pid, PVP_KIT)
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    const left = teamsLeft(ctx)
+    if (left.length === 1) return winTeam(ctx, left[0], "相手チームを全滅させた")
+    if (!left.length) return winTeam(ctx, lastDown(ctx, [0, 1])[0], "最後まで残っていた")
+    ctx.setStatus([
+      ["赤 " + ctx.standing(0).length + " 人  -  " + ctx.standing(1).length + " 人 青", COL.white], ["残り " + secondsLeft(ctx) + " 秒", COL.blue],
+    ])
+    if (d.fighting || ctx.elapsed() < CFG.teamPvpSafeSec * 1000) return      // 開始直後はダメージを受けない
+    d.fighting = true
+    ctx.enableCombat(ctx.active(), "damage")
+    ctx.announce("戦闘開始！", "", 1200, COL.red, [64, 22])
+    ctx.sound("ominousBellHit", 0.7, 1)
+  },
+
+  // 倒された人は観戦デッキで待つ。チームが勝てば一緒に生き残る
+  onDeath(ctx, pid) {
+    ctx.knockDown(pid, 0)
+    return true
+  },
+
+  // 時間切れは、残り人数、合計 HP の順に多いチームの勝ち
+  onTimeout(ctx) {
+    const n = [0, 1].map((i) => ctx.standing(i).length)
+    const hp = [0, 1].map((i) => ctx.standing(i).reduce((s, pid) => s + callOr(0, "getHealth", pid), 0))
+    if (n[0] !== n[1]) return winTeam(ctx, n[0] > n[1] ? 0 : 1, "残り人数の差")
+    winTeam(ctx, hp[0] === hp[1] ? pickRandom([0, 1]) : hp[0] > hp[1] ? 0 : 1, hp[0] === hp[1] ? "同点のため抽選" : "残りHPの差")
+  },
+
+  onEliminate(ctx, pid, reason) {},
+  cleanup(ctx) {},
+})
+
+// 全員倒されたチームを、最後の 1 人が遅くまで残っていた順に並べる
+function lastDown(ctx, teams) {
+  const at = (i) => Math.max(0, ...ctx.teams[i].map((pid) => (ctx.down[pid] ? ctx.down[pid].at : 0)))
+  return shuffled(teams).sort((a, b) => at(b) - at(a))
+}
+
+// ---- GAMES_TEAM_4 (1) : 4チーム・コア防衛戦 ----
+// 資源は [鉄, 金, ダイヤ]。ショップの買い物だけに使う
+const CORE_RES = ["鉄", "金", "ダイヤ"]
+// sword / armor は強さの段階 (下の段階は買えなくなる)。gear は 1 回買えば復活後も持てる道具。give は消耗品
+const CORE_SHOP = [
+  { id: "stone_sword", name: "石の剣", icon: "Stone Sword", cost: [10, 0, 0], sword: 1, note: "武器" },
+  { id: "iron_sword", name: "鉄の剣", icon: "Iron Sword", cost: [0, 5, 0], sword: 2, note: "武器" },
+  { id: "diamond_sword", name: "ダイヤの剣", icon: "Diamond Sword", cost: [0, 0, 3], sword: 3, note: "武器" },
+  { id: "bow", name: "弓", icon: "Iron Bow", cost: [0, 6, 0], gear: "Iron Bow", note: "武器" },
+  { id: "arrows", name: "矢 x8", icon: "Arrow", cost: [12, 0, 0], give: ["Arrow", 8], note: "武器" },
+  { id: "iron_armor", name: "鉄防具", icon: "Iron Chestplate", cost: [0, 8, 0], armor: 1, note: "防具一式" },
+  { id: "diamond_armor", name: "ダイヤ防具", icon: "Diamond Chestplate", cost: [0, 0, 5], armor: 2, note: "防具一式" },
+  { id: "pickaxe", name: "ツルハシ", icon: "Iron Pickaxe", cost: [10, 0, 0], gear: "Iron Pickaxe", note: "強化ブロックを早く壊せる" },
+  { id: "blocks", name: "建築用ブロック x16", icon: "White Wool", cost: [8, 0, 0], give: ["Wool", 16], note: "チーム色の羊毛" },
+  { id: "strong", name: "強化ブロック x8", icon: "Stone Bricks", cost: [0, 3, 0], give: ["Stone Bricks", 8], note: "壊しにくく、爆発にも耐える" },
+  { id: "heal", name: "回復アイテム", icon: "Instant Healing Potion", cost: [0, 3, 0], give: ["Instant Healing Potion", 1], note: "体力をすぐに回復" },
+  { id: "speed", name: "スピードポーション", icon: "Speed Potion", cost: [15, 0, 0], give: ["Speed Potion", 1], note: "しばらく足が速くなる" },
+  { id: "grenade", name: "グレネード x2", icon: "Frag Grenade", cost: [0, 6, 0], give: ["Frag Grenade", 2], note: "爆発で敵と建築用ブロックを吹き飛ばす" },
+]
+const CORE_SWORDS = ["Wood Sword", "Stone Sword", "Iron Sword", "Diamond Sword"]
+const DIAMOND_ARMOR = IRON_ARMOR.map(([slot, name]) => [slot, name.replace("Iron", "Diamond")])
+const CORE = { placed: {}, shop: false }      // placed = 試合中に置かれたブロック { "x,y,z": ブロック名 } / shop = ショップを出しているか
+
+const cellKey = (p) => p[0] + "," + p[1] + "," + p[2]
+const priceText = (cost) => cost.map((n, i) => (n ? CORE_RES[i] + " " + n : "")).filter(Boolean).join("  ")
+
+// 置かれたブロックを消し、4 つのコアを元に戻す
+function resetCoreRoom(a) {
+  const c = floor3(a.center)
+  const h = a.half - 1
+  const want = {}
+  for (const k in CORE.placed) want[k] = "Air"
+  a.cores.forEach((p, i) => { want[cellKey(floor3(p))] = teamBlock(i, "Neon") })
+  buildStage("coreDefense", [box([c[0] - h, c[1], c[2] - h], [c[0] + h, c[1] + CFG.core.buildHeight - 1, c[2] + h], (x, y, z) => want[x + "," + y + "," + z] || null)])
+}
+
+// 拠点ショップはこのゲームの間だけ出す
+function openCoreShop(on) {
+  if (CORE.shop === on) return
+  CORE.shop = on
+  for (const pid in P) for (const k in P[pid].shopSig) if (k.startsWith("core/")) delete P[pid].shopSig[k]
+  CORE_SHOP.forEach((it, i) => {
+    if (!on) return call("deleteShopItem", "core", it.id)
+    call("createShopItem", "core", it.id, {
+      image: it.icon, amount: it.give ? it.give[1] : 1, customTitle: it.name, buyButtonText: priceText(it.cost), canBuy: false, description: it.note, sortPriority: 100 - i,
+    })
+  })
+  if (on) call("configureShopCategory", "core", { customTitle: "拠点ショップ", sortPriority: 70, description: "コア防衛戦の参加者が、自分の拠点で使えます" })
+}
+
+const coreOwned = (gear, it) => (it.sword ? gear.sword >= it.sword : it.armor ? gear.armor >= it.armor : it.gear ? !!gear.items[it.id] : false)
+
+// 買える物の表示と、持っている資源の表示を更新する
+function syncCore(ctx, pid) {
+  const d = ctx.data
+  const res = d.res[pid]
+  if (!res || !P[pid]) return
+  ctx.setStatusOf(pid, res.map((n, i) => CORE_RES[i] + " " + n).join("  "))
+  for (const it of CORE_SHOP) {
+    const owned = coreOwned(d.gear[pid], it)
+    shopFor(pid, "core", it.id, { canBuy: !owned && it.cost.every((n, i) => res[i] >= n), buyButtonText: owned ? "購入済み" : priceText(it.cost), isSelected: owned })
+  }
+}
+
+const coreArmor = (ctx, pid) => [teamArmor(ctx.teamOf(pid)), IRON_ARMOR, DIAMOND_ARMOR][ctx.data.gear[pid].armor]
+
+// 開始時と復活時の装備。買った剣、防具、弓、ツルハシは倒されても残る
+function equipCore(ctx, pid) {
+  ctx.give(pid, [[0, CORE_SWORDS[ctx.data.gear[pid].sword]], ...coreArmor(ctx, pid)])
+  for (const it of CORE_SHOP) if (it.gear && ctx.data.gear[pid].items[it.id]) call("giveItem", pid, it.gear, 1)
+  ctx.setOption(pid, "canChange", true)
+  ctx.enableCombat([pid], "damage")
+}
+
+// 敵のコアを叩いた。1 人につき一定の間隔で 1 ずつ減る
+function hitCore(ctx, pid, i) {
+  const d = ctx.data
+  const t = ctx.teamOf(pid)
+  const now = ctx.now()
+  const p = ctx.position(pid)
+  if (d.hp[i] <= 0 || !p || flatDist(p, ctx.arena.cores[i]) > 7 || now - (d.hitAt[pid] || 0) < CFG.core.hitMs) return
+  if (i !== t && now - (d.coreAt[i] || 0) < CFG.core.coreMs) return      // 大人数で囲んでも一瞬では壊れない
+  d.hitAt[pid] = now
+  if (i === t) return ctx.tell(pid, "", "これは自分のチームのコアです", 1200)
+  d.coreAt[i] = now
+  d.hp[i]--
+  ctx.tell(pid, "", TEAMS[i].name + "コア  残り " + d.hp[i], 1200, COL.gold, [34, 26])
+  sound(pid, "hit1", 0.6, 1)
+  if (d.hp[i] > 0) {
+    for (const q of ctx.standing(i)) {
+      ctx.tell(q, "コアが攻撃されている！", "残り " + d.hp[i], 1300, COL.red, [44, 26])
+      sound(q, "beep", 0.6, 0.8)
+    }
+    return
+  }
+  ctx.setCells([floor3(ctx.arena.cores[i])], "Air")
+  burst(ctx.arena.cores[i], [...TEAMS[i].rgb, 1], [255, 255, 255, 1])
+  ctx.announce(TEAMS[i].name + "のコアが破壊された！", TEAMS[i].name + "チームはもう復活できない", 2500, TEAMS[i].color, [56, 26])
+  ctx.chat("[コア破壊] " + ctx.name(pid) + " が" + TEAMS[i].name + "チームのコアを破壊した！", TEAMS[i].color)
+  ctx.sound("cannonFire2", 0.8, 0.7)
+}
+
+const coreAt = (a, pos) => a.cores.findIndex((c) => cellKey(floor3(c)) === cellKey(pos))
+
+// 強い順。全滅していないチーム (全滅したなら遅い順)、コアの HP、残り人数、キル数の順で比べる
+function rankCore(ctx) {
+  const d = ctx.data
+  const key = (i) => [d.wiped[i] || Infinity, d.hp[i], ctx.standing(i).length, d.kills[i]]
+  return shuffled([0, 1, 2, 3]).sort((a, b) => {
+    const x = key(a)
+    const y = key(b)
+    for (let n = 0; n < x.length; n++) if (x[n] !== y[n]) return y[n] - x[n]
+    return 0
+  })
+}
+
+function finishCore(ctx, why) {
+  const win = rankCore(ctx).slice(0, 2)
+  finishTwoTeams(ctx, win, why)
+}
+
+function finishTwoTeams(ctx, win, why) {
+  const names = win.map((i) => TEAMS[i].name + "チーム").join("  ")
+  ctx.announce("突破: " + names, why, 2500, COL.green, [52, 26])
+  ctx.chat("[突破] " + names + "  (" + why + ")", COL.green)
+  ctx.sound("trumpetFlare", 0.6, 1)
+  ctx.finishTeams(win)
+}
+
+// 各拠点のショップ NPC。部屋が読み込まれてから 1 体ずつ置く
+function coreNpcs(ctx) {
+  const d = ctx.data
+  const i = d.npc.findIndex((e, n) => !e && supportReady(ctx.arena.shops[n]))
+  if (i < 0) return
+  const pos = ctx.arena.shops[i]
+  sweepOld(pos, 0.6, 1.2)
+  const eid = call("attemptCreateMeshEntity", "Person", { size: 1, pose: "standing", textures: { head: "trader_black" } }, TEAMS[i].name + "チームのショップ")
+  if (!eid) return
+  d.npc[i] = eid
+  call("setPosition", eid, pos[0], pos[1], pos[2])
+  call("setTargetedPlayerSettingForEveryone", eid, "canAttack", false, true)
+  call("setTargetedPlayerSettingForEveryone", eid, "interactable", true, true)
+  call("setTargetedPlayerSettingForEveryone", eid, "interactionPrompt", "ショップを開く", true)
+  call("setEntityRotation", eid, 0, pos[0] < ctx.arena.center[0] ? Math.PI / 2 : -Math.PI / 2, 0)
+}
+
+GAMES_TEAM_4.push({
+  id: "core_defense_4team",
+  name: "4チーム・コア防衛戦",
+  category: "TEAM4",
+  arena: "coreDefense",
+  timeLimitSec: 180,
+  rule: "コアを守り、敵のコアを壊せ！ 全滅した2チームが脱落！",
+  button: { icon: "store", keycode: "KeyJ", description: "拠点ショップ" },
+
+  prepare(arena) { resetCoreRoom(arena) },
+
+  init(ctx) {
+    CORE.placed = {}
+    ctx.data = {
+      hp: [0, 1, 2, 3].map(() => CFG.core.hp), wiped: [0, 0, 0, 0], kills: [0, 0, 0, 0],
+      res: {}, gear: {}, hitAt: {}, coreAt: {}, npc: [null, null, null, null], sec: 0,
+    }
+    openCoreShop(true)
+    spawnTeams(ctx)
+    for (const pid of ctx.players()) {
+      ctx.data.res[pid] = [0, 0, 0]
+      ctx.data.gear[pid] = { sword: 0, armor: 0, items: {} }
+      equipCore(ctx, pid)
+      syncCore(ctx, pid)
+    }
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    const a = ctx.arena
+    returnFallen(ctx)
+    for (let i = 0; i < 4; i++) {
+      if (d.wiped[i] || ctx.standing(i).length) continue
+      d.wiped[i] = ctx.now()
+      ctx.chat("[全滅] " + TEAMS[i].name + "チーム", TEAMS[i].color)
+    }
+    if (d.wiped.filter((w) => !w).length <= 2) return finishCore(ctx, "2チームが全滅")
+
+    // 毎秒: 鉄は全員に 1、金は数秒ごとに 1、中央の広場にいる人にはダイヤ
+    const sec = Math.floor(ctx.elapsed() / 1000)
+    if (sec > d.sec) {
+      d.sec = sec
+      coreNpcs(ctx)
+      for (const pid of ctx.active()) {
+        const p = ctx.position(pid)
+        const res = d.res[pid]
+        res[0]++
+        if (sec % CFG.core.goldEverySec === 0) res[1]++
+        if (sec % CFG.core.diamondEverySec === 0 && p && Math.max(Math.abs(p[0] - a.center[0]), Math.abs(p[2] - a.center[2])) <= a.plaza + 0.5) {
+          res[2]++
+          sound(pid, "exp_collect", 0.5, 1.2)
+        }
+        syncCore(ctx, pid)
+      }
+    }
+    ctx.setStatus([0, 1, 2, 3].map((i) => [
+      TEAMS[i].name + "  " + (d.wiped[i] ? "全滅" : (d.hp[i] > 0 ? "コア " + d.hp[i] : "コア破壊") + "  " + ctx.standing(i).length + "人"), TEAMS[i].color,
+    ]).concat([["残り " + secondsLeft(ctx) + " 秒", COL.blue]]))
+  },
+
+  onClick(ctx, pid, pos) {
+    const i = coreAt(ctx.arena, pos)
+    if (i >= 0) hitCore(ctx, pid, i)
+  },
+
+  // NPC に話しかけた時と、拠点ショップのボタン
+  onUse(ctx, pid, eid) {
+    if (eid && ctx.data.npc.indexOf(eid) < 0) return
+    call("openShop", pid, false, "core")
+  },
+
+  onBuy(ctx, pid, key) {
+    const it = byId(CORE_SHOP, key)
+    const d = ctx.data
+    const res = d.res[pid]
+    const g = d.gear[pid]
+    const p = ctx.position(pid)
+    if (!it || !res || !p) return
+    if (!playing(pid)) return shopInfo(pid, "開始後に、復活してから買えます")
+    if (flatDist(p, ctx.arena.spawns[ctx.teamOf(pid)]) > CFG.core.shopRange) return shopInfo(pid, "自分の拠点に戻ると買えます")
+    if (coreOwned(g, it)) return shopInfo(pid, "すでに持っています")
+    if (!it.cost.every((n, i) => res[i] >= n)) return shopInfo(pid, "資源が足りません (必要 " + priceText(it.cost) + ")")
+    if (it.give || it.gear) {
+      const name = it.gear || (it.give[0] === "Wool" ? teamBlock(ctx.teamOf(pid), "Wool") : it.give[0])
+      if (!callOr(0, "giveItem", pid, name, it.gear ? 1 : it.give[1])) return shopInfo(pid, "持ち物がいっぱいです")
+      if (it.gear) g.items[it.id] = true
+    }
+    it.cost.forEach((n, i) => { res[i] -= n })
+    if (it.sword) {                 // 今の剣と入れ替える (並べ替えた持ち物は動かさない)
+      call("removeItemName", pid, CORE_SWORDS[g.sword], 1)
+      g.sword = it.sword
+      call("giveItem", pid, CORE_SWORDS[g.sword], 1)
+    }
+    if (it.armor) {
+      g.armor = it.armor
+      ctx.give(pid, coreArmor(ctx, pid))
+    }
+    shopInfo(pid, it.name + " を買いました")
+    sound(pid, "cashRegister", 0.6, 1)
+    syncCore(ctx, pid)
+    updateHud(pid)
+  },
+
+  // 置けるのは自分で買ったブロックだけ。壊せるのは試合中に置かれたブロックだけ
+  canChange(ctx, pid, pos, from, to) {
+    const a = ctx.arena
+    const core = coreAt(a, pos)
+    if (core >= 0) {
+      if (to === "Air") hitCore(ctx, pid, core)
+      return false
+    }
+    if (to === "Air") return !!CORE.placed[cellKey(pos)]
+    const c = floor3(a.center)
+    if (from !== "Air" || (to !== "Stone Bricks" && to !== teamBlock(ctx.teamOf(pid), "Wool"))) return false
+    if (pos[1] < c[1] || pos[1] >= c[1] + CFG.core.buildHeight || Math.max(Math.abs(pos[0] - c[0]), Math.abs(pos[2] - c[2])) >= a.half) return false
+    // 復活地点とショップのまわりはふさげない
+    const mid = [pos[0] + 0.5, pos[1], pos[2] + 0.5]
+    return a.spawns.every((s) => flatDist(mid, s) > 3) && a.shops.every((s) => flatDist(mid, s) > 1.5)
+  },
+
+  onChange(ctx, pid, pos, from, to) {
+    if (to === "Air") delete CORE.placed[cellKey(pos)]
+    else CORE.placed[cellKey(pos)] = to
+  },
+
+  onExplode(ctx, pos, from) {
+    if (!CORE.placed[cellKey(pos)] || from === "Stone Bricks") return false
+    delete CORE.placed[cellKey(pos)]
+    return true
+  },
+
+  // コアがあれば 3 秒後に復活。壊れていたら、ラウンドの終わりまで観戦
+  onDeath(ctx, pid, killer) {
+    const d = ctx.data
+    if (killer) {
+      d.kills[ctx.teamOf(killer)]++
+      if (d.res[killer]) {
+        d.res[killer][0] += CFG.core.killIron
+        d.res[killer][1] += CFG.core.killGold
+        syncCore(ctx, killer)
+      }
+    }
+    ctx.knockDown(pid, d.hp[ctx.teamOf(pid)] > 0 ? CFG.team.respawnSec : 0)
+    return true
+  },
+
+  onRespawn(ctx, pid) { equipCore(ctx, pid) },
+
+  onTimeout(ctx) { finishCore(ctx, "時間切れ  コアHPと残り人数で判定") },
+
+  onEliminate(ctx, pid, reason) {},
+
+  cleanup(ctx) {
+    openCoreShop(false)
+    for (const eid of ctx.data.npc || []) if (eid) call("deleteMeshEntity", eid)
+    for (const pid in ctx.data.res || {}) if (P[pid] && call("hasEffect", pid, "Speed") === true) call("removeEffect", pid, "Speed")
+    ctx.data.npc = []
+    resetCoreRoom(ctx.arena)
+  },
+})
+
+// ---- GAMES_TEAM_4 (2) : 4チーム・キング・オブ・ザ・ヒル ----
+// 占領エリアの床 (ブロック座標)
+function hillRect(a) {
+  const c = floor3(a.center)
+  return [[c[0] - a.hill, c[1] - 1, c[2] - a.hill], [c[0] + a.hill, c[1] - 1, c[2] + a.hill]]
+}
+
+function equipKoth(ctx, pid) {
+  ctx.give(pid, [[0, "Iron Sword"], [1, ...KNOCKBACK_STICK[0].slice(1)], ...teamArmor(ctx.teamOf(pid))])
+  ctx.enableCombat([pid], "damage")
+}
+
+// 占領エリアに一番多く乗っているチームの番号。いなければ -1、同数で並んでいれば -2
+function hillLeader(ctx, teams) {
+  const c = ctx.arena.center
+  const r = ctx.arena.hill + 0.5
+  const on = ctx.active().filter((pid) => {
+    const p = ctx.position(pid)
+    return p && Math.abs(p[0] - c[0]) <= r && Math.abs(p[2] - c[2]) <= r && p[1] >= c[1] - 0.5 && p[1] <= c[1] + 3
+  })
+  const n = teams.map((i) => countBy(on, i, ctx.teamOf))
+  const best = Math.max(...n)
+  if (!best) return -1
+  return n.filter((v) => v === best).length > 1 ? -2 : teams[n.indexOf(best)]
+}
+
+GAMES_TEAM_4.push({
+  id: "koth_4team",
+  name: "4チーム・キング・オブ・ザ・ヒル",
+  category: "TEAM4",
+  arena: "koth",
+  timeLimitSec: 90,
+  rule: "中央の光る床を占領しろ！ 下位2チームが脱落！",
+
+  init(ctx) {
+    ctx.data = { sec: 0, leader: -1, painted: -1, sudden: null, kills: [0, 0, 0, 0] }
+    spawnTeams(ctx)
+    for (const pid of ctx.players()) equipKoth(ctx, pid)
+  },
+
+  tick(ctx) {
+    const d = ctx.data
+    returnFallen(ctx)
+    const pool = (d.sudden ? d.sudden.tied : [0, 1, 2, 3]).filter((i) => ctx.standing(i).length)
+    if (d.sudden) {
+      if (d.sudden.sure.length + pool.length <= 2) return this.decide(ctx, d.sudden.sure.concat(pool), "サドンデス")
+    } else if (pool.length <= 2) return this.decide(ctx, pool, "相手チームがいなくなった")
+
+    d.leader = hillLeader(ctx, pool)
+    // 床を、占領しているチームの色に変える
+    if (d.painted !== d.leader) {
+      d.painted = d.leader
+      const [min, max] = hillRect(ctx.arena)
+      ctx.fill(min, max, d.leader >= 0 ? teamBlock(d.leader, "Neon") : "White Neon")
+    }
+    const sec = Math.floor(ctx.elapsed() / 1000)
+    if (sec > d.sec) {
+      d.sec = sec
+      if (d.leader >= 0) {
+        ctx.teamScore[d.leader]++
+        for (const pid of ctx.teams[d.leader]) if (P[pid] && !ctx.down[pid]) sound(pid, "exp_collect", 0.4, 1)
+        if (d.sudden) return this.advance(ctx, d.leader)
+      }
+    }
+    const state = d.leader >= 0 ? [TEAMS[d.leader].name + "チームが占領中", TEAMS[d.leader].color] : d.leader === -2 ? ["競合中 (加算なし)", COL.white] : ["占領エリアは空き", COL.gray]
+    const mark = (i) => (!d.sudden ? "" : d.sudden.sure.indexOf(i) >= 0 ? "  突破確定" : pool.indexOf(i) >= 0 ? "  サドンデス" : "  脱落")
+    ctx.setStatus([0, 1, 2, 3].map((i) => [TEAMS[i].name + "  " + ctx.teamScore[i] + " ポイント" + mark(i), TEAMS[i].color]).concat([state, ["残り " + secondsLeft(ctx) + " 秒", COL.blue]]))
+  },
+
+  // サドンデスで先に占領したチームの突破が決まる
+  advance(ctx, i) {
+    const s = ctx.data.sudden
+    s.sure.push(i)
+    s.tied = s.tied.filter((t) => t !== i)
+    if (s.sure.length >= 2) return this.decide(ctx, s.sure, "サドンデス")
+    for (const pid of ctx.standing(i)) ctx.knockDown(pid, 0, ["突破確定", "残りの1枠が決まるまで待機"])
+  },
+
+  // win が 2 チームに足りない時は、点の高い順に補う
+  decide(ctx, win, why) {
+    const rest = this.order(ctx).filter((i) => win.indexOf(i) < 0)
+    finishTwoTeams(ctx, win.concat(rest).slice(0, 2), why)
+  },
+
+  // 点の高い順。人がいなくなったチームは最後
+  order(ctx) {
+    const p = (i) => (ctx.teams[i].some((pid) => ctx.players().indexOf(pid) >= 0) ? ctx.teamScore[i] : -1)
+    return shuffled([0, 1, 2, 3]).sort((a, b) => p(b) - p(a) || ctx.data.kills[b] - ctx.data.kills[a])
+  },
+
+  onDeath(ctx, pid, killer) {
+    if (killer) ctx.data.kills[ctx.teamOf(killer)]++
+    ctx.knockDown(pid, CFG.team.respawnSec)
+    return true
+  },
+
+  onRespawn(ctx, pid) { equipKoth(ctx, pid) },
+
+  // 下位 2 チームが脱落。2 位と 3 位が同点なら、その点のチームだけでサドンデス
+  onTimeout(ctx) {
+    const d = ctx.data
+    if (d.sudden) return this.decide(ctx, d.sudden.sure, "サドンデスの時間切れ  キル数で判定")
+    const p = ctx.teamScore
+    const order = this.order(ctx)
+    const border = p[order[1]]
+    if (p[order[2]] < border || !ctx.standing(order[2]).length) return this.decide(ctx, order.slice(0, 2), "ポイント上位")
+    d.sudden = { sure: order.filter((i) => p[i] > border), tied: order.filter((i) => p[i] === border && ctx.standing(i).length) }
+    for (let i = 0; i < 4; i++) {
+      if (d.sudden.tied.indexOf(i) >= 0) {       // 全員が自陣から同時に再スタートする
+        for (const pid of ctx.standing(i)) ctx.knockDown(pid, CFG.team.respawnSec, ["サドンデス", "先に中央を占領したチームが突破"])
+        continue
+      }
+      const safe = d.sudden.sure.indexOf(i) >= 0
+      for (const pid of ctx.standing(i)) ctx.knockDown(pid, 0, safe ? ["突破確定", "サドンデスの決着を待っています"] : ["ポイント不足", "サドンデスの決着を待っています"])
+    }
+    suddenDeath(ctx, d.sudden.tied.map((i) => TEAMS[i].name).join("、") + "  先に中央を占領したチームが突破", CFG.koth.suddenSec)
+  },
+
+  onEliminate(ctx, pid, reason) {},
+  cleanup(ctx) {
+    const [min, max] = hillRect(ctx.arena)
+    buildStage("koth", [box(min, max, () => "White Neon")])
+  },
+})
+
+// ---- GAMES_FINAL (1) : 1 対 1 PvP ----
+const FINAL_KIT = [[0, "Diamond Sword"], [1, "Iron Bow"], [2, "Instant Healing Potion", 2], [3, "Arrow", 16], ...IRON_ARMOR]
 
 GAMES_FINAL.push({
   id: "final_pvp",
@@ -4235,13 +5343,15 @@ GAMES_FINAL.push({
   cleanup(ctx) {},
 })
 
-// ---- GAMES_FINAL : 1 対 1 アスレチックレース (部屋と進行は横型アスレチックレースと同じ) ----
+// ---- GAMES_FINAL (2) : 1 対 1 アスレチックレース ----
+// 進行は横型アスレチックレースと同じ。1 人 1 レーンで、落ちたら自分のレーンのチェックポイントへ戻る。PvP はなし
 GAMES_FINAL.push({
   ...PARKOUR_RACE,
-  id: "final_race",
+  id: "final_parkour",
   name: "1対1 アスレチックレース",
   category: "FINAL",
-  rule: "先にゴールした方が優勝！",
+  arena: "finalParkour",
+  rule: "先に金のゴールを踏んだ方が優勝！",
 })
 
 
@@ -4326,6 +5436,7 @@ function handleLeave(pid) {
     if (inRound() && ctx) {
       ctx.outNames.push(st.name)
       delete ctx.pending[pid]
+      delete ctx.down[pid]
       runHook(ctx.game, "onEliminate", ctx, pid, "leave")
       checkRoundEnd()
     }
@@ -4368,6 +5479,10 @@ tick = (ms) => {
   if (n % 20 === 1) guard("second", () => onceASecond(now))
   if (n % 4 === 0) guard("zones", () => tickZones(now))
   guard("match", () => tickMatch(now, ms || 50))
+  if (n % 5 === 0 && M.ctx && M.ctx.hudDirty) {      // ゲージや得点は 1 秒を待たずに反映する
+    M.ctx.hudDirty = false
+    for (const pid in P) if (P[pid].loaded) guard("hud", () => updateHud(pid))
+  }
   if (n % 5 === 0) {
     for (const pid in P) {
       if (P[pid].centerUntil && now >= P[pid].centerUntil) clearCenter(pid)
@@ -4399,7 +5514,8 @@ onRespawnRequest = (pid) => guard("respawn", () => {
   return zoneSpawn(pid, st.zone)[0]
 }, CFG.lobbyPos)
 
-onPlayerDamagingOtherPlayer = (attacker, victim) => guard("damage", () => judgeDamage(attacker, victim), "preventDamage")
+onPlayerDamagingOtherPlayer = (attacker, victim, damage, withItem) =>
+  guard("damage", () => judgeDamage(attacker, victim, withItem), "preventDamage")
 
 // 死亡画面を出さず、その場で脱落またはリスポーンにする
 onAttemptKillPlayer = (pid, attacker) => guard("death", () => {
@@ -4415,10 +5531,45 @@ onPlayerKilledOtherPlayer = (attacker, victim) => guard("killed", () => {
   return "keepInventory"
 }, "keepInventory")
 
-onPlayerAttemptChangeBlock = (pid) => guard("change", () => {
+// 本戦で今動いている人なら、進行中ゲームの ctx を返す
+function playing(pid) {
   const st = P[pid]
-  return st && st.mode === "lobby" && isAdmin(pid) ? undefined : "preventChange"
+  const ctx = M.ctx
+  return st && st.mode === "alive" && st.zone === "stage" && M.phase === "PLAY" && ctx && !ctx.over && !ctx.down[pid] ? ctx : null
+}
+
+// ブロックを変えられるのは、ロビーにいる管理者と、ゲームが canChange(ctx, pid, 座標, 前, 後) で許可した時だけ
+onPlayerAttemptChangeBlock = (pid, x, y, z, from, to) => guard("change", () => {
+  const st = P[pid]
+  if (st && st.mode === "lobby" && isAdmin(pid)) return undefined
+  const ctx = playing(pid)
+  return ctx && runHook(ctx.game, "canChange", ctx, pid, [x, y, z], from, to) === true ? undefined : "preventChange"
 }, "preventChange")
+
+onPlayerChangeBlock = (pid, x, y, z, from, to) => guard("changed", () => {
+  const ctx = playing(pid)
+  if (!ctx) return undefined
+  runHook(ctx.game, "onChange", ctx, pid, [x, y, z], from, to)
+  return "preventDrop"
+})
+
+// 爆発では部屋を壊さない。壊れてよいブロックは、ゲームの onExplode(ctx, 座標, ブロック名) が true を返したものだけ
+onWorldAttemptChangeBlock = (x, y, z, from, to, by, info) => {
+  if (!info || info.cause !== "Explosion") return undefined
+  return guard("explosion", () => {
+    const ctx = M.phase === "PLAY" ? M.ctx : null
+    return ctx && !ctx.over && runHook(ctx.game, "onExplode", ctx, [x, y, z], from) === true ? undefined : "preventChange"
+  }, "preventChange")
+}
+
+// ブロックを叩いた時 (左クリック、右クリック、タップ)。ゲームの onClick(ctx, pid, 座標) を呼ぶ
+onPlayerClick = (pid, alt, x, y, z) => {
+  if (typeof x !== "number") return
+  guard("click", () => {
+    const ctx = playing(pid)
+    if (ctx) runHook(ctx.game, "onClick", ctx, pid, [x, y, z])
+  })
+}
 
 onPlayerDropItem = () => "preventDrop"
 
@@ -4431,7 +5582,9 @@ onPlayerBoughtShopItem = (pid, category, key, item, userInput) => {
 onPlayerPressedButton = (pid, buttonId) => {
   guard("button", () => {
     const st = P[pid]
-    if (!st || st.mode === "alive") return
+    if (!st) return
+    if (buttonId === "dg_game" && playing(pid)) runHook(M.ctx.game, "onUse", M.ctx, pid, null)
+    if (st.mode === "alive") return
     if (buttonId === "dg_shop") call("openShop", pid, false, st.mode === "lobby" ? "titles" : "bet")
     else if (buttonId === "dg_deck") goDeck(pid)
     else if (buttonId === "dg_rank") sayRanking(pid)
@@ -4444,8 +5597,12 @@ onPlayerAltAction = (pid, x, y, z, block, targetEId) => {
     const st = P[pid]
     const npc = NPCS.find((n) => ENT[n.id] === targetEId)
     const now = nowMs()
-    if (!st || !npc || now - st.npcAt < 500) return   // 長押しの連続発火を防ぐ
+    if (!st || now - st.npcAt < 500) return   // 長押しの連続発火を防ぐ
     st.npcAt = now
+    if (!npc) {                               // ゲームの部屋の NPC は onUse(ctx, pid, エンティティ) へ
+      if (playing(pid)) runHook(M.ctx.game, "onUse", M.ctx, pid, targetEId)
+      return
+    }
     call("openShop", pid, false, npc.open)
   })
 }
