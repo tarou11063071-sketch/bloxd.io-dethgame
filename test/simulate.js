@@ -52,8 +52,10 @@ class Sim {
   loaded(x, y, z) {
     if (this.alwaysLoaded) return true
     const c = (v) => Math.floor(v / 32)
-    return Object.values(this.players).some((p) =>
-      Math.abs(c(p.pos[0]) - c(x)) <= 2 && Math.abs(c(p.pos[1]) - c(y)) <= 2 && Math.abs(c(p.pos[2]) - c(z)) <= 2)
+    return Object.values(this.players).some((p) => {
+      const [h, v] = p.opt.minChunkAddDist || [2, 2]
+      return Math.abs(c(p.pos[0]) - c(x)) <= h && Math.abs(c(p.pos[1]) - c(y)) <= v && Math.abs(c(p.pos[2]) - c(z)) <= h
+    })
   }
   block(x, y, z) { return this.world.get(this.key(x, y, z)) || "Air" }
   styled(v) {
@@ -143,7 +145,9 @@ class Sim {
       getBlock: (x, y, z) => (s.loaded(x, y, z) ? s.block(x, y, z) : "Unloaded"),
       setBlock: setB,
       setBlockRect: (a, b, n) => {
+        const before = s.setBlockThisTick
         for (let x = a[0]; x <= b[0]; x++) for (let y = a[1]; y <= b[1]; y++) for (let z = a[2]; z <= b[2]; z++) setB(x, y, z, n)
+        s.setBlockThisTick = before + 1
       },
       attemptCreateMeshEntity: (type, o, name) => {
         need(["Box", "Person"].includes(type), "mesh " + type)
@@ -1320,6 +1324,52 @@ test("!buildrooms は未読み込みチャンクでも全部屋を完成させ�
   const ring = s.ev("ringCells(CFG.arenas.knockout, -1, 13)").length
   assert.strictEqual(extra.length, ring, "ノックアウトの床以外は同じ")
   assert.deepStrictEqual([...s.errors()], [])
+})
+
+test("高速生成: ロビーにいる間に全種類の部屋が 1 秒以内で設計図どおりに完成する", () => {
+  for (const alwaysLoaded of [true, false]) for (const id of ["bomb_tag", "parkour_race", "auto_maze", "pvp_survival", "color_dash"]) {
+    const s = noRooms({ alwaysLoaded })
+    s.step(20)
+    s.ev("M").forced = id
+    fill(s, 6)
+    s.until(() => s.ev("M.phase") === "INTER", 60)
+    let ticks = 0
+    while (s.ev("BUILDER.groups.length") && ticks < 200) { s.step(1); ticks++ }
+    assert.ok(ticks <= 20, id + " " + ticks + " tick")
+    assert.strictEqual(s.ev("M.phase"), "INTER")
+    const key = s.ev("M.next.game.arena")
+    s.alwaysLoaded = true
+    for (const r of s.ev("ROOM_TEMPLATES")[key](s.ev("CFG").arenas[key])) for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) {
+      assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key)
+    }
+    s.alwaysLoaded = alwaysLoaded
+    const far = () => Object.values(s.players).filter((p) => p.opt.minChunkAddDist && p.opt.minChunkAddDist[0] === 4).length
+    assert.ok(far() <= 1, "読み込み距離を広げるのは 1 人だけ")
+    s.until(() => s.ev("M.phase") === "PLAY", 40)
+    s.step(2)
+    assert.strictEqual(far(), 0, "読み込み距離を元に戻す")
+    assert.deepStrictEqual([...s.errors()], [])
+  }
+})
+
+test("高速生成: 区画を分けて長方形にまとめても、触らないマスを含めて元の形と一致する", () => {
+  const s = fresh()
+  const names = ["Air", "Obsidian", "Dirt", null]
+  for (let k = 0; k < 60; k++) {
+    const size = [0, 0, 0].map(() => 1 + Math.floor(Math.random() * 20))
+    const min = [-20 + k % 9, 90 + k % 7, -9]
+    const grid = {}
+    const mode = k % 3
+    const at = (x, y, z) => (grid[[x, y, z]] === undefined ? (grid[[x, y, z]] = names[Math.floor(Math.random() * (mode === 0 ? 4 : mode === 1 ? 3 : 2))]) : grid[[x, y, z]])
+    const out = {}
+    const plan = s.ev("makePlan")([{ min, max: min.map((v, i) => v + size[i] - 1), at }])
+    for (const t of plan) {
+      s.ev("compileTile")(t)
+      for (const [a, b, block] of t.ops) for (let x = a[0]; x <= b[0]; x++) for (let y = a[1]; y <= b[1]; y++) for (let z = a[2]; z <= b[2]; z++) out[[x, y, z]] = block
+    }
+    for (const c in grid) assert.strictEqual(out[c] || null, grid[c], c)
+    assert.ok(Object.keys(out).every((c) => c in grid))
+  }
 })
 
 test("!next で次のゲームを指定できる", () => {

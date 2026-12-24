@@ -68,7 +68,8 @@ const CFG = {
   debugLog: false,                 // true にするとエラー内容をチャットのログに出す
 
   // ---- 建築 ----
-  build: { blocksPerTick: 600, assistAfterMs: 3000 },
+  // blocksPerTick = ロビーの建築で 1 tick に調べるマス数。rectsPerTick = ゲームの部屋の高速生成で 1 tick に置く回数
+  build: { blocksPerTick: 600, rectsPerTick: 400, assistAfterMs: 3000 },
 
   // ---- メインロビー (25 x 25) ----
   lobbyPos: at(0.5, 2, 0.5),
@@ -990,6 +991,7 @@ function creditKill(killer, victim, reward, label) {
 //     1 エリア = 1 グループ。グループは「座標 -> ブロック名」の関数で表し、
 //     1 tick に CFG.build.blocksPerTick マスずつ走査して、違うブロックだけ置き換える。
 //     未読み込みチャンク ("Unloaded") に当たったら、その場所で待って必ず続きから再開する。
+//     ゲームの部屋 (fast) は同じブロックを長方形にまとめて一気に置き、読み込み済みの区画から先に建てる。
 // ======================================================================
 
 const BUILDER = { groups: [], job: null }   // job: 管理者コマンドで実行中の建築
@@ -1006,6 +1008,7 @@ function enqueueBuild(key, regions, opts) {
     key, regions, total, label: o.label || key, priority: o.priority || 0, onDone: o.onDone || null,
     initiator: o.initiator || null, precheck: o.precheck || null, skipped: false, waitAt: null, ri: 0, pos: null, visited: 0, placed: 0,
     blockedAt: 0, retryAt: 0, failCount: 0,
+    plan: o.plan || (o.fast ? makePlan(regions) : null), steps: null,
   }
   BUILDER.groups.push(g)
   BUILDER.groups.sort((a, b) => b.priority - a.priority)
@@ -1016,14 +1019,186 @@ function isBuilding(key) {
   return BUILDER.groups.some((g) => g.key === key)
 }
 
+// ---- 高速生成 ----
+// 16 x 16 x 16 以内の区画に分ける。区画はチャンク (32 マス) をまたがないので、読み込み済みかどうかは 1 マス見れば分かる。
+function makePlan(regions) {
+  const tiles = []
+  const cut = (lo, hi) => {
+    const list = []
+    for (let v = lo; v <= hi; v = (Math.floor(v / 16) + 1) * 16) list.push([v, Math.min(hi, Math.floor(v / 16) * 16 + 15)])
+    return list
+  }
+  for (const r of regions) {
+    for (const y of cut(r.min[1], r.max[1])) {
+      for (const x of cut(r.min[0], r.max[0])) {
+        for (const z of cut(r.min[2], r.max[2])) {
+          tiles.push({ min: [x[0], y[0], z[0]], max: [x[1], y[1], z[1]], at: r.at, ops: null })
+        }
+      }
+    }
+  }
+  return tiles
+}
+
+// 区画を「長方形 1 つ = 1 回の設置」の一覧 [min, max, ブロック名] に直す
+function compileTile(t) {
+  const [x0, y0, z0] = t.min
+  const nx = t.max[0] - x0 + 1
+  const ny = t.max[1] - y0 + 1
+  const nz = t.max[2] - z0 + 1
+  const cells = []
+  const ops = []
+  const add = (x, y, z, w, h, d, block) =>
+    ops.push([[x0 + x, y0 + y, z0 + z], [x0 + x + w - 1, y0 + y + h - 1, z0 + z + d - 1], block])
+  const idx = (x, y, z) => (y * nx + x) * nz + z
+  // 各段で一番多いブロックを下地として先に敷く。同じ下地が続く段は 1 回にまとめる
+  let from = 0
+  let prev = null
+  for (let y = 0; y <= ny; y++) {
+    let base = null
+    if (y < ny) {
+      const count = {}
+      let empty = false
+      for (let x = 0; x < nx; x++) {
+        for (let z = 0; z < nz; z++) {
+          const b = t.at(x0 + x, y0 + y, z0 + z) || null
+          cells.push(b)
+          if (b) count[b] = (count[b] || 0) + 1
+          else empty = true            // 触らないマスがある段には下地を敷かない
+        }
+      }
+      if (!empty) base = Object.keys(count).reduce((a, b) => (count[b] > count[a] ? b : a))
+    }
+    if (y > 0 && base !== prev) {
+      if (prev) add(0, from, 0, nx, y - from, nz, prev)
+      from = y
+    }
+    prev = base
+    if (base) for (let i = idx(0, y, 0); i < idx(0, y + 1, 0); i++) if (cells[i] === base) cells[i] = null
+  }
+  // 残りを z -> x -> y の順に広げて長方形にする
+  for (let y = 0; y < ny; y++) {
+    for (let x = 0; x < nx; x++) {
+      for (let z = 0; z < nz; z++) {
+        const b = cells[idx(x, y, z)]
+        if (!b) continue
+        const same = (w, h, d) => {
+          for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) for (let k = 0; k < d; k++) if (cells[idx(x + i, y + j, z + k)] !== b) return false
+          return true
+        }
+        let d = 1
+        let w = 1
+        let h = 1
+        while (z + d < nz && cells[idx(x, y, z + d)] === b) d++
+        while (x + w < nx && same(w + 1, 1, d)) w++
+        while (y + h < ny && same(w, h + 1, d)) h++
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) for (let k = 0; k < d; k++) cells[idx(x + i, y + j, z + k)] = null
+        add(x, y, z, w, h, d, b)
+      }
+    }
+  }
+  t.ops = ops
+}
+
+// 戻り値は残りの設置回数。読み込み済みの区画だけを進め、未読み込みの区画は後回しにする
+function stepPlan(g, budget, now) {
+  if (!g.steps) g.steps = g.plan.map(() => 0)
+  let left = 0
+  let moved = false
+  let wait = null
+  for (let i = 0; i < g.plan.length; i++) {
+    const t = g.plan[i]
+    if (g.steps[i] < 0) continue
+    left++
+    if (budget <= 0) continue
+    if (callOr("Unloaded", "getBlock", t.min[0], t.min[1], t.min[2]) === "Unloaded") {
+      wait = wait || t.min
+      continue
+    }
+    moved = true
+    if (!t.ops) {
+      if (call("isNearInterrupt") === true) budget = 0
+      else compileTile(t)
+    }
+    while (budget > 0 && g.steps[i] < t.ops.length) {
+      const [a, b, block] = t.ops[g.steps[i]]
+      try {
+        if (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]) api.setBlock(a[0], a[1], a[2], block)
+        else api.setBlockRect(a, b, block)
+        g.placed += (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1)
+      } catch (e) {
+        logError("build " + block, e)
+        if (++g.failCount % 5 !== 0) {     // 一時的な失敗は 4 回まで、次の tick に同じ所からやり直す
+          budget = 0
+          break
+        }
+      }
+      g.steps[i]++
+      budget--
+      if (budget % 20 === 0 && call("isNearInterrupt") === true) budget = 0
+    }
+    if (t.ops && g.steps[i] >= t.ops.length) {
+      g.steps[i] = -1
+      left--
+    }
+  }
+  g.waitAt = moved ? null : wait
+  g.blockedAt = moved || !wait ? 0 : g.blockedAt || now
+  if (!left) g.ri = g.regions.length
+  return budget
+}
+
+// 部屋の設計図は毎回同じなので、手の空いている tick に 1 区画ずつ先に計算しておく
+const PLANS = {}
+
+function roomPlan(key) {
+  return PLANS[key] || (PLANS[key] = makePlan(ROOM_TEMPLATES[key](CFG.arenas[key])))
+}
+
+function warmPlans() {
+  for (const key in ROOM_TEMPLATES) {
+    if (!CFG.arenas[key]) continue
+    const t = roomPlan(key).find((x) => !x.ops)
+    if (t) return compileTile(t)
+  }
+}
+
+// 部屋の場所が未読み込みの間だけ、一番近い 1 人の読み込み距離を最大 (4 チャンク) に広げる。
+// 全員を広げないのは、性能の低い端末が重くなるのを避けるため。
+let FAR_PID = null
+
+function tickFarLoad() {
+  const g = BUILDER.groups.find((x) => x.plan && x.blockedAt && x.waitAt)
+  const active = M.phase === "INTER" || !!BUILDER.job
+  if (FAR_PID && (!active || !P[FAR_PID])) {
+    if (P[FAR_PID]) setOpt(FAR_PID, "minChunkAddDist", [2, 2])
+    FAR_PID = null
+  }
+  if (FAR_PID || !active || !g) return
+  let best = Infinity
+  for (const pid in P) {
+    const p = call("getPosition", pid)
+    if (!p) continue
+    const d = Math.max(Math.abs(p[0] - g.waitAt[0]), Math.abs(p[2] - g.waitAt[2]))
+    if (d < best) {
+      best = d
+      FAR_PID = pid
+    }
+  }
+  if (FAR_PID) setOpt(FAR_PID, "minChunkAddDist", [4, 4])
+}
+
 function tickBuilder() {
-  if (!BUILDER.groups.length) return
+  tickFarLoad()
+  if (!BUILDER.groups.length) return warmPlans()
   const now = nowMs()
   let budget = CFG.build.blocksPerTick
+  let rects = CFG.build.rectsPerTick
   for (const g of BUILDER.groups.slice()) {
-    if (budget <= 0) break
     if (g.retryAt > now) continue
-    budget = stepBuild(g, budget, now)
+    if (g.plan) {
+      if (rects > 0 && checkBuild(g, now)) rects = stepPlan(g, rects, now)
+    } else if (budget > 0 && checkBuild(g, now)) budget = stepBuild(g, budget, now)
     if (g.ri >= g.regions.length) {
       BUILDER.groups.splice(BUILDER.groups.indexOf(g), 1)
       if (g.onDone) guard("build:" + g.key, () => g.onDone(g))
@@ -1032,23 +1207,25 @@ function tickBuilder() {
   assistBuild(now)
 }
 
-function stepBuild(g, budget, now) {
-  if (g.precheck) {
-    const r = g.precheck(g)      // "wait" 未読み込み / "skip" 建てない / "go" 建てる
-    if (r === "wait") {
-      if (!g.blockedAt) g.blockedAt = now
-      g.retryAt = now + 250
-      return budget
-    }
-    g.precheck = null
-    g.waitAt = null
-    g.blockedAt = 0
-    if (r === "skip") {
-      g.skipped = true
-      g.ri = g.regions.length
-      return budget
-    }
+// 建築前の確認。true なら建築を進めてよい
+function checkBuild(g, now) {
+  if (!g.precheck) return true
+  const r = g.precheck(g)      // "wait" 未読み込み / "skip" 建てない / "go" 建てる
+  if (r === "wait") {
+    if (!g.blockedAt) g.blockedAt = now
+    if (!g.plan) g.retryAt = now + 250
+    return false
   }
+  g.precheck = null
+  g.waitAt = null
+  g.blockedAt = 0
+  if (r === "go") return true
+  g.skipped = true
+  g.ri = g.regions.length
+  return false
+}
+
+function stepBuild(g, budget, now) {
   let sinceCheck = 0
   while (budget > 0 && g.ri < g.regions.length) {
     const r = g.regions[g.ri]
@@ -1129,7 +1306,7 @@ function runBuildJob(pid, areas, onFinish) {
   let total = 0
   areas.forEach((a, i) => {
     const g = enqueueBuild(a.key, a.regions, {
-      label: a.label, priority: 10 - i, initiator: pid || null, precheck: a.precheck,
+      label: a.label, priority: 10 - i, initiator: pid || null, precheck: a.precheck, plan: a.plan,
       onDone: (done) => {
         job.left--
         job.placed += done.placed
@@ -1187,7 +1364,7 @@ function startRoomBuild(pid, only) {
   }
   sayAll("[BUILD] ゲームの部屋の建築を開始しました", COL.gold)
   runBuildJob(pid, keys.map((k) => ({
-    key: "room:" + k, label: CFG.arenas[k].name + "の部屋", regions: ROOM_TEMPLATES[k](CFG.arenas[k]),
+    key: "room:" + k, label: CFG.arenas[k].name + "の部屋", regions: ROOM_TEMPLATES[k](CFG.arenas[k]), plan: roomPlan(k),
     precheck: roomCheck(k, !!only),
   })), () => {
     for (const k of keys) roomBuilt(k)
@@ -1201,7 +1378,7 @@ function generateRoom(key) {
   if (!ROOM_TEMPLATES[key] || isBuilding("room:" + key)) return
   if (refreshRoom(key) === true && roomFlag(key) !== "building") return
   enqueueBuild("room:" + key, ROOM_TEMPLATES[key](CFG.arenas[key]), {
-    label: CFG.arenas[key].name + "の部屋", priority: 95, precheck: roomCheck(key, false), onDone: () => roomBuilt(key),
+    plan: roomPlan(key), label: CFG.arenas[key].name + "の部屋", priority: 95, precheck: roomCheck(key, false), onDone: () => roomBuilt(key),
   })
 }
 
@@ -1460,12 +1637,12 @@ function arenaRegions() {
 // ---- ゲームの部屋 ----
 // ラウンドごとの自動生成 (ゲームの prepare / cleanup から使う)
 function buildStage(key, regions) {
-  enqueueBuild("stage:" + key, regions, { priority: 100 })
+  enqueueBuild("stage:" + key, regions, { priority: 100, fast: true })
 }
 
 // 指定範囲を空気に戻す
 function clearStage(key, min, max) {
-  enqueueBuild("stage:" + key, [box(min, max, () => "Air")], { priority: 90 })
+  enqueueBuild("stage:" + key, [box(min, max, () => "Air")], { priority: 90, fast: true })
 }
 
 // 迷路のスタートとゴール (角の 3 x 3 の中心) と、実際に使う大きさ
