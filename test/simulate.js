@@ -141,7 +141,15 @@ class Sim {
         e.set[k] = v
       },
       setEveryoneSettingForPlayer: (id, k) => { s.pl(id); need(set.entitySettings.has(k), "entitySetting " + k) },
-      setOtherEntitySetting: (a, b, k, v) => { s.pl(a); need(set.entitySettings.has(k), "entitySetting " + k); s.pl(b); s.players[a].can[b] = v },
+      setOtherEntitySetting: (a, b, k, v) => { s.pl(a); need(set.entitySettings.has(k), "entitySetting " + k); s.pl(b); need(typeof v === "boolean", "boolean"); (k === "canSee" ? s.players[a].see : s.players[a].can)[b] = v },
+      getBlockCoordinatesPlayerStandingOn: (id) => {
+        const p = s.pl(id).pos
+        if (Math.abs(p[1] - Math.round(p[1])) > 1e-6) return []
+        const y = Math.round(p[1]) - 1
+        const out = []
+        for (const x of new Set([Math.floor(p[0] - 0.3), Math.floor(p[0] + 0.3)])) for (const z of new Set([Math.floor(p[2] - 0.3), Math.floor(p[2] + 0.3)])) if (s.block(x, y, z) !== "Air") out.push([x, y, z])
+        return out
+      },
       getBlock: (x, y, z) => (s.loaded(x, y, z) ? s.block(x, y, z) : "Unloaded"),
       setBlock: setB,
       setBlockRect: (a, b, n) => {
@@ -182,7 +190,7 @@ class Sim {
     }
   }
   join(pid, o = {}) {
-    this.players[pid] = { name: o.name || pid, dbId: o.dbId || "db_" + pid, pos: [3, 60, 3], vy: 0, hp: 100, inv: {}, opt: {}, set: {}, can: {} }
+    this.players[pid] = { name: o.name || pid, dbId: o.dbId || "db_" + pid, pos: [3, 60, 3], vy: 0, hp: 100, inv: {}, opt: {}, set: {}, can: {}, see: {} }
     this.ctx.onPlayerJoin(pid, false)
   }
   leave(pid) {
@@ -295,9 +303,39 @@ function bots(skill) {
       if (R() < 0.05) s.hit(...two(), 5)
     } else if (id === "bomb_tag") {
       if (R() < 0.1) s.hit(...two(), 5)
-    } else if (id === "pvp_survival" || c.isFinal) {
+    } else if (id === "red_light_green_light") {
+      for (const pid of alive) {
+        const p = s.players[pid]
+        if (c.data.goal.includes(pid)) continue
+        if (c.data.light !== "red" || R() < 0.004 * (1 - skill)) p.pos[0] += 0.25
+      }
+    } else if (id === "stealth_ox" && c.data.step === "answer") {
+      const q = c.data.quiz[c.data.n - 1]
+      for (const pid of alive) {
+        const p = s.players[pid]
+        if (p.quiz === q) continue
+        p.quiz = q
+        const right = R() < 0.4 + skill * 0.6 ? q.ans : !q.ans
+        p.pos = [a.center[0] + (right ? -7 : 7) + (R() - 0.5) * 6, a.center[1], a.center[2] + (R() - 0.5) * 12]
+      }
+    } else if (id === "tnt_run") {
+      for (const pid of alive) {
+        const p = s.players[pid]
+        if (R() > skill) continue
+        const t = R() * 6.28
+        const next = [p.pos[0] + Math.cos(t) * 0.8, p.pos[1], p.pos[2] + Math.sin(t) * 0.8]
+        if (Math.max(Math.abs(next[0] - a.center[0]), Math.abs(next[2] - a.center[2])) < a.half) p.pos = next
+      }
+    } else if (id === "laser_dodge") {
+      // 上手いボットは当たる直前に跳ぶ (体を上へ逃がす)
+      for (const pid of alive) {
+        const p = s.players[pid]
+        const near = c.data.lasers.some((l) => l.moving && s.ev("laserRects")(a, l).some((r) => s.ev("touchesRect")(p.pos, [r[0].map((v, i) => v - (i === 1 ? 0 : 1)), r[1].map((v, i) => v + (i === 1 ? 0 : 1))])))
+        if (near && R() < skill) p.pos[1] = a.center[1] + 3.2
+      }
+    } else if (id === "pvp_survival" || id === "final_pvp") {
       if (alive.length > 1 && R() < 0.2) s.hit(...two(), 20)
-    } else if (id === "parkour_race") {
+    } else if (id === "parkour_race" || id === "final_race") {
       alive.forEach((pid) => {
         if (R() > 0.012 * skill || c.data.goal.includes(pid)) return
         const n = c.data.cp[pid]
@@ -498,9 +536,9 @@ test("アリーナとロビーが閉じている (外へ歩いて出られない
   assert.strictEqual(flood(C.specPvpArena, out(C.specPvpArena, 10)), null, "アリーナに穴")
   assert.strictEqual(flood(C.spectatorLobbyPos, out(C.spectatorLobbyPos, 7)), null, "観戦デッキに穴")
   const A = C.arenas
-  for (const k of ["bomb", "pvp"]) {
-    assert.strictEqual(flood(A[k].spawns[0], out(A[k].center, A[k].half), [1]), null, k + " に穴")
-    for (const p of A[k].spawns.slice(1)) {
+  for (const k of ["bomb", "pvp", "laser"]) {
+    assert.strictEqual(flood(A[k].spawns ? A[k].spawns[0] : A[k].center, out(A[k].center, A[k].half), [1]), null, k + " に穴")
+    for (const p of (A[k].spawns || []).slice(1)) {
       const t = p.map(Math.floor)
       assert.ok(flood(A[k].spawns[0], (x, y, z) => x === t[0] && y === t[1] && z === t[2], [1]), k + " の出現地点どうしがつながっていない")
     }
@@ -549,7 +587,8 @@ for (const n of [4, 5, 7, 11, 16, 24]) {
         if (M.phase === "PLAY") assert.ok(M.alive.length >= (last.isFinal ? 1 : 2), "生存者が下限を割った")
         return M.phase === "WIN"
       }, 900, "優勝まで")
-      assert.strictEqual(seq[seq.length - 1], "final_pvp")
+      assert.ok(/^final_(pvp|race)$/.test(seq[seq.length - 1]))
+      assert.ok(!s.chat.some((c) => /延長戦|救済|人数調整/.test(c[1])), "通常の試合で保険が動いた")
       for (let i = 1; i < seq.length; i++) assert.notStrictEqual(seq[i], seq[i - 1], "同じゲームが連続: " + seq)
       const champ = s.ev("M.winner")
       const t0 = s.t
@@ -593,7 +632,7 @@ test("全員が同時に落ちても上位 2 人が残る (タイプ B の安全
     const s = fresh()
     fill(s, 6)
     s.until(() => s.ev("M.phase") === "INTER", 60)
-    s.ev('discardNext(); M.next = { game: GAMES_TYPE_B[0], category: "B", isFinal: false, target: 0, names: ["x"] }; M.rouletteIdx = 0')
+    s.ev('M.forced = "color_dash"; chooseNext()')
     s.until(() => s.ev("M.ctx && M.ctx.started"), 30)
     for (let k = 1; k <= 6; k++) s.players["p" + k].pos[1] = 80 + k * 0.1
     s.step(1)
@@ -798,7 +837,7 @@ test("チーム戦: 端数は敗者復活で補充、対象がいなければそ
     for (const w of ["s1", "s2", "s3", "s4"]) s.join(w)
     s.step(2)
     for (const w of ["s1", "s2", "s3"]) s.buy(w, "join", "deck")     // s4 はロビー待機なので対象外
-    s.ev("discardNext(); M.next = { game: TEAM, category: 'TEAM" + n + "', isFinal: false, target: 0, names: ['x'] }")
+    s.ev("discardNext(); M.next = { game: TEAM, category: 'TEAM" + n + "', isFinal: false, target: 0, step: M.step.kind, names: ['x'] }")
     s.until(() => s.ev("M.phase") === "PLAY", 30)
     const teams = s.ev("M.ctx.teams")
     const want = n === 2 ? 10 : 12
@@ -815,7 +854,7 @@ test("チーム戦: 端数は敗者復活で補充、対象がいなければそ
   s.ev("GAMES_TEAM_2.push(TEAM)")
   fill(s, 5)
   s.until(() => s.ev("M.phase") === "INTER", 60)
-  s.ev("discardNext(); M.next = { game: TEAM, category: 'TEAM2', isFinal: false, target: 0, names: ['x'] }")
+  s.ev("discardNext(); M.next = { game: TEAM, category: 'TEAM2', isFinal: false, target: 0, step: M.step.kind, names: ['x'] }")
   s.until(() => s.ev("M.phase") === "PLAY", 30)
   assert.deepStrictEqual([...s.ev("M.ctx.teams")].map((t) => t.length).sort(), [2, 3])
   const c = s.ev("candidates().map(c => c.category)")
@@ -883,12 +922,12 @@ test("未読み込みチャンク環境でも試合が 1 周する", () => {
 })
 
 // ---- 開始前演出 ----
-test("開始前演出: 全 7 ゲームで 5 秒間、ゲーム名とルール -> 3 -> 2 -> 1 -> START!、その間は移動と攻撃ができない", () => {
-  for (const id of ["bomb_tag", "parkour_race", "knockout", "auto_maze", "pvp_survival", "color_dash", "final_pvp"]) {
+test("開始前演出: 全 12 ゲームで 5 秒間、ゲーム名とルール -> 3 -> 2 -> 1 -> START!、その間は移動と攻撃ができない", () => {
+  for (const id of ["bomb_tag", "parkour_race", "knockout", "auto_maze", "pvp_survival", "red_light_green_light", "color_dash", "stealth_ox", "tnt_run", "laser_dodge", "final_pvp", "final_race"]) {
     const s = fresh()
-    fill(s, id === "final_pvp" ? 4 : 6)
+    fill(s, /^final/.test(id) ? 4 : 6)
     s.until(() => s.ev("M.phase") === "INTER", 60)
-    if (id === "final_pvp") { s.leave("p4"); s.leave("p3"); s.step(1) } else s.ev(`M.forced = "${id}"; chooseNext()`)
+    if (/^final/.test(id)) { s.ev("M").forced = id; s.leave("p4"); s.leave("p3"); s.step(1) } else s.ev(`M.forced = "${id}"; chooseNext()`)
     s.until(() => s.ev("M.phase") === "starting", 40)
     const c = s.ev("M.ctx")
     assert.strictEqual(c.game.id, id)
@@ -945,8 +984,7 @@ test("開始前演出の途中で退出しても進み、終了後はロビー�
 // ---- タワーアスレ ----
 test("タワーアスレ: チェックポイントの表示、落下復帰、ゴールの報酬と通知、クールダウン", () => {
   const s = fresh()
-  fill(s, 4)
-  s.until(() => s.ev("M.phase") === "PLAY", 60)
+  startGame(s, "auto_maze", 4)
   s.join("a")
   s.step(2)
   s.buy("a", "join", "deck")
@@ -1216,7 +1254,7 @@ test("PvPサバイバル: 装備、5 秒の無敵、キル報酬とミッショ�
 
 // ---- 部屋 ----
 test("部屋は選ばれたゲームの分だけ、その場で自動生成される", () => {
-  const ids = { bomb: "bomb_tag", parkourRace: "parkour_race", maze: "auto_maze", pvp: "pvp_survival", colorDash: "color_dash" }
+  const ids = { bomb: "bomb_tag", parkourRace: "parkour_race", maze: "auto_maze", pvp: "pvp_survival", colorDash: "color_dash", redLight: "red_light_green_light", ox: "stealth_ox", tntRun: "tnt_run", laser: "laser_dodge" }
   for (const alwaysLoaded of [true, false]) for (const key in ids) {
     const s = noRooms({ alwaysLoaded })
     s.ev("M").forced = ids[key]
@@ -1228,7 +1266,7 @@ test("部屋は選ばれたゲームの分だけ、その場で自動生成さ�
     const T = s.ev("ROOM_TEMPLATES")
     const A = s.ev("CFG").arenas
     if (key !== "colorDash") for (const r of T[key](A[key])) for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) {
-      assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key + " の設計図と違う")
+      if (r.at(x, y, z)) assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key + " の設計図と違う")
     }
     for (const k in T) if (k !== key) assert.strictEqual(s.ev("floorBlock")(s.ev("roomSpots")(k)[0]).replace("Unloaded", "Air"), "Air", k + " まで建っている")
     s.step(20)
@@ -1241,6 +1279,7 @@ test("自動生成だけで 1 周でき、作りかけや壊れた部屋は次�
   for (let i = 0; i < 12; i++) {
     const s = noRooms({ alwaysLoaded: i % 2 === 0, bots: bots(0.8) })
     fill(s, 4 + i)
+    s.until(() => { const c = s.ev("M.next"); if (s.ev("M.round") === 1) s.ev("M").forced = "final_pvp"; return s.ev("M.step && M.step.kind") === "final" || s.ev("M.phase") === "WIN" }, 1500)
     s.until(() => s.ev("M.phase") === "WIN", 1500)
     s.until(() => s.ev("M.phase") === "LOBBY", 20)
     assert.deepStrictEqual([i, ...new Set(s.chat.map((c) => c[1]).filter((t) => /抽選をやり直します/.test(t)))], [i])
@@ -1327,7 +1366,7 @@ test("!buildrooms は未読み込みチャンクでも全部屋を完成させ�
 })
 
 test("高速生成: ロビーにいる間に全種類の部屋が 1 秒以内で設計図どおりに完成する", () => {
-  for (const alwaysLoaded of [true, false]) for (const id of ["bomb_tag", "parkour_race", "auto_maze", "pvp_survival", "color_dash"]) {
+  for (const alwaysLoaded of [true, false]) for (const id of ["bomb_tag", "parkour_race", "auto_maze", "pvp_survival", "red_light_green_light", "color_dash", "stealth_ox", "tnt_run", "laser_dodge"]) {
     const s = noRooms({ alwaysLoaded })
     s.step(20)
     s.ev("M").forced = id
@@ -1340,7 +1379,8 @@ test("高速生成: ロビーにいる間に全種類の部屋が 1 秒以内で
     const key = s.ev("M.next.game.arena")
     s.alwaysLoaded = true
     for (const r of s.ev("ROOM_TEMPLATES")[key](s.ev("CFG").arenas[key])) for (let x = r.min[0]; x <= r.max[0]; x++) for (let y = r.min[1]; y <= r.max[1]; y++) for (let z = r.min[2]; z <= r.max[2]; z++) {
-      assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key)
+      if (key === "colorDash") assert.ok(/Concrete/.test(s.block(x, y, z)))      // 床の色は開始時にランダム
+      else if (r.at(x, y, z)) assert.strictEqual(s.block(x, y, z), r.at(x, y, z), key)
     }
     s.alwaysLoaded = alwaysLoaded
     const far = () => Object.values(s.players).filter((p) => p.opt.minChunkAddDist && p.opt.minChunkAddDist[0] === 4).length
@@ -1372,6 +1412,497 @@ test("高速生成: 区画を分けて長方形にまとめても、触らない
   }
 })
 
+// ---- タイプ B ----
+// 次のゲームの準備 (迷路の壁や床の塗り替え) を取り消してから、片付けの完了を待つ
+const settle = (s) => { s.ev("M").forced = "bomb_tag"; s.ev("chooseNext()"); s.step(40) }
+
+test("だるまさんがころんだ: 信号の長さ、0.4 秒の猶予、0.3 マスで脱落、ゴールで突破、60 秒", () => {
+  const s = fresh()
+  const c = startGame(s, "red_light_green_light", 7)
+  const d = c.data
+  const x = (p, v) => { s.players[p].pos[0] = v }
+  assert.strictEqual(s.hit("p1", "p2", 20), false, "PvP OFF")
+  s.until(() => d.light === "green", 3)
+  s.step(1)
+  assert.strictEqual(s.mid("p1")[0], "動け！（緑）")
+  let t0 = s.t
+  s.step(5)
+  x("p1", 0); x("p2", 34)
+  s.step(1)
+  assert.deepStrictEqual([...d.goal], ["p2"])
+  assert.strictEqual(s.mid("p2")[0], "GOAL")
+  s.until(() => d.light === "red", 6)
+  assert.ok(s.t - t0 >= 2900 && s.t - t0 <= 5100, "緑 " + (s.t - t0))
+  t0 = s.t
+  assert.strictEqual(s.mid("p1")[0], "止まれ！（赤）")
+  s.step(6)
+  x("p1", 2)                                       // 猶予中 (0.3 秒) に動くのは平気
+  s.step(4)
+  x("p1", 2.25); x("p3", s.players.p3.pos[0] + 0.35); x("p2", 36)
+  s.step(1)
+  const alive = () => [...s.ev("M.alive")].sort().join()
+  assert.strictEqual(alive(), "p1,p2,p4,p5,p6,p7", "0.25 は平気、0.35 は脱落、ゴール済みは対象外")
+  assert.strictEqual(s.players.p3.pos[1], 126)
+  x("p1", 2.35)                                    // 少しずつ動いても合計で判定する
+  s.step(1)
+  assert.strictEqual(alive(), "p2,p4,p5,p6,p7")
+  s.until(() => d.light === "green", 4)
+  assert.ok(s.t - t0 >= 1900 && s.t - t0 <= 3100, "赤 " + (s.t - t0))
+  s.step(2)
+  x("p4", 33.1); x("p5", 33.1); x("p6", 20)
+  s.step(1)
+  const names = s.chat.length
+  s.until(() => s.ev("M.phase") === "INTER", 70)
+  assert.ok(Math.abs(s.t - c.startAt - 60000) <= 100)
+  assert.strictEqual(alive(), "p2,p4,p5", "60 秒後はゴールした全員")
+  s.step(40)
+  const [a, b] = s.ev("signalRect(CFG.arenas.redLight)")
+  assert.strictEqual(s.block(...a), "Gray Neon")
+  assert.deepStrictEqual([...s.errors()], [])
+  // 全員がゴールすれば 60 秒を待たずに終わる。誰もゴールしなければ前の 2 人が残る
+  for (const all of [true, false]) {
+    const q = fresh()
+    const k = startGame(q, "red_light_green_light", 5)
+    q.until(() => k.data.light === "green", 3)
+    q.step(1)
+    for (let i = 1; i <= 5; i++) q.players["p" + i].pos[0] = all ? 35 : i
+    q.step(3)
+    if (!all) q.until(() => q.ev("M.phase") === "INTER", 70)
+    assert.strictEqual(q.ev("M.phase"), "INTER")
+    assert.strictEqual([...q.ev("M.alive")].sort().join(), all ? "p1,p2,p3,p4,p5" : "p4,p5")
+  }
+})
+
+test("カラーダッシュ: 5 ラウンド、猶予 4.0 -> 2.0 秒、指定色以外が消滅、3 秒後に再生成", () => {
+  const s = fresh({ bots: bots(1) })
+  const c = startGame(s, "color_dash", 6)
+  const A = s.ev("CFG").arenas.colorDash
+  const col = s.ev("DASH_COLORS")
+  const b = s.ev("dashBounds")(A)
+  const floor = () => { const n = {}; for (let x = 0; x < b.size; x++) for (let z = 0; z < b.size; z++) { const k = s.block(b.x0 + x, b.y, b.z0 + z); n[k] = (n[k] || 0) + 1 } return n }
+  assert.strictEqual(Object.keys(floor()).length, 6, "開始時から 6 色")
+  const first = c.data.layout
+  for (let w = 0; w < 5; w++) {
+    s.until(() => c.data.step === "drop" && c.data.wave === w + 1, 10)
+    const t0 = s.t
+    if (w === 0) assert.strictEqual(c.data.layout, first, "最初は開始時の床のまま")
+    const safe = col[c.data.safe]
+    assert.strictEqual(s.mid("p1")[0], safe.name + "に乗れ！")
+    assert.strictEqual(floor()[safe.block], c.data.layout.filter((v) => v === c.data.safe).length * 16)
+    assert.ok(!floor().Air)
+    s.until(() => c.data.step === "next", 10)
+    assert.ok(Math.abs(s.t - t0 - [4000, 3500, 3000, 2500, 2000][w]) <= 50, "猶予 " + (s.t - t0))
+    assert.deepStrictEqual(Object.keys(floor()).sort(), ["Air", safe.block].sort())
+    const t1 = s.t
+    s.until(() => c.data.step === "drop" || s.ev("M.phase") === "INTER", 10)
+    assert.ok(Math.abs(s.t - t1 - 3000) <= 50)
+  }
+  assert.strictEqual(s.ev("M.phase"), "INTER")
+  assert.strictEqual(s.ev("M.alive.length"), 6)
+  settle(s)
+  for (const [k, v] of BASE.world) if (s.world.get(k) !== v) assert.fail("床が戻っていない " + k)
+  assert.deepStrictEqual([...s.errors()], [])
+})
+
+test("ステルス〇×: 問題は 100 問以上で重複なし、計算の答えが正しく、正解と不正解がほぼ半々", () => {
+  const s = fresh()
+  const Q = s.ev("OX_QUESTIONS")
+  assert.ok(Q.length >= 60 && Q.length <= 70 && Q.length + s.ev("CFG").ox.calcPool >= 100)
+  assert.strictEqual(new Set(Q.map((q) => q.q)).size, Q.length)
+  assert.ok(Q.every((q) => typeof q.ans === "boolean" && q.q.length <= 34), "長すぎる問題")
+  let yes = 0
+  for (let i = 0; i < 4000; i++) {
+    const { q, ans } = s.ev("calcQuestion()")
+    const [, a, op, b, v] = q.match(/^(\d+) ([-+x]) (\d+) = (\d+)$/)
+    const real = op === "+" ? +a + +b : op === "-" ? a - b : a * b
+    assert.strictEqual(real === +v, ans, q)
+    assert.ok(Math.abs(real - v) <= 12, "惜しくない " + q)
+    yes += ans
+  }
+  assert.ok(yes > 1800 && yes < 2200, "正解の割合 " + yes)
+  let calc = 0
+  for (let i = 0; i < 300; i++) {
+    const d = s.ev("drawQuestions(4)")
+    assert.strictEqual(new Set(d.map((q) => q.q)).size, 4)
+    calc += d.filter((q) => / = \d+$/.test(q.q)).length
+  }
+  assert.ok(calc > 300 && calc < 580, "計算問題の割合 " + calc)
+})
+
+test("ステルス〇×: 回答中は見えず、発表で見える。不正解側と通路が消えて脱落、4 問で終了", () => {
+  const s = fresh()
+  const c = startGame(s, "stealth_ox", 9)
+  const d = c.data
+  const A = c.arena
+  const ids = Object.keys(s.players)
+  s.join("late")
+  const go = (pid, o) => { s.players[pid].pos = [A.center[0] + (o ? -8 : 8), 100, A.center[2]] }
+  const hidden = (a, b) => s.players[a].see[b] === false
+  assert.ok(!hidden("p1", "p2"))
+  const allSee = () => ids.every((a) => ids.every((b) => a === b || !hidden(a, b)))
+  for (let n = 1; n <= 4; n++) {
+    s.until(() => d.n === n && d.step === "answer", 10)
+    const t0 = s.t
+    const live = [...s.ev("M.alive")]
+    for (const a of live) for (const b of live) if (a !== b) assert.ok(hidden(a, b), "見えている " + a + b)
+    for (const a of ids) if (!live.includes(a)) for (const b of ids) assert.ok(!hidden(a, b) && !hidden(b, a), "脱落者は見える")
+    const q = d.quiz[n - 1]
+    assert.strictEqual(s.mid("p1")[0].length > 0, true)
+    if (n === 1) assert.strictEqual(s.mid("p1")[0], q.q)
+    for (const a of live) go(a, q.ans)
+    if (n === 1) { go("p9", !q.ans); s.players.p8.pos = A.center.slice() }      // 不正解 / 通路
+    s.until(() => d.step === "ask", 11)
+    assert.ok(Math.abs(s.t - t0 - 10000) <= 50, "回答時間")
+    assert.ok(allSee(), "発表中は見える")
+    const f = s.ev("oxFloors")(A)
+    assert.strictEqual(s.block(...f[q.ans ? "x" : "o"][0]), "Air")
+    assert.strictEqual(s.block(...f.aisle[0]), "Air")
+    assert.notStrictEqual(s.block(...f[q.ans ? "o" : "x"][0]), "Air")
+    if (n === 1) assert.strictEqual(s.mid("p1")[0], "正解は " + (q.ans ? "〇" : "×"))
+    const t1 = s.t
+    s.until(() => d.step === "answer" || s.ev("M.phase") !== "PLAY", 5)
+    assert.ok(Math.abs(s.t - t1 - 4000) <= 50, "発表の時間")
+    assert.strictEqual(s.ev("M.alive.length"), 7)
+  }
+  assert.strictEqual(s.ev("M.phase"), "INTER")
+  assert.ok(allSee())
+  settle(s)
+  for (const [k, v] of BASE.world) if (s.world.get(k) !== v) assert.fail("床が戻っていない " + k)
+  assert.deepStrictEqual([...s.errors()], [])
+  // 回答中に中止、退出、脱落しても見える状態へ戻る
+  const q = fresh()
+  startGame(q, "stealth_ox", 6)
+  q.join("owner", { dbId: "db_owner" })
+  q.step(60)
+  assert.strictEqual(q.players.p1.see.p2, false)
+  q.leave("p6")
+  q.ev("M.ctx.eliminate('p5', 'x')")
+  q.step(1)
+  assert.ok(q.players.p5.see.p1 && q.players.p1.see.p5)
+  q.say("owner", "!stop")
+  for (const a of ["p1", "p2", "p3", "p4"]) for (const b of ["p1", "p2", "p3", "p4"]) assert.ok(a === b || q.players[a].see[b])
+  assert.strictEqual(q.ev("Object.keys(HIDDEN).length"), 0)
+  assert.deepStrictEqual([...q.errors()], [])
+})
+
+test("ステルス〇×: 不正解側から走って戻っても脱落、全員不正解なら 2 人残して最終戦", () => {
+  const s = fresh()
+  const c = startGame(s, "stealth_ox", 6)
+  s.until(() => c.data.step === "answer", 5)
+  const q = c.data.quiz[0]
+  const pos = (o) => [c.arena.center[0] + (o ? -8 : 8), 100, c.arena.center[2]]
+  for (const p in s.players) s.players[p].pos = pos(p === "p1" ? !q.ans : q.ans)
+  s.until(() => c.data.step === "ask", 11)
+  s.players.p1.pos = pos(q.ans)
+  s.step(82)
+  assert.ok(!s.ev("M.alive").includes("p1"))
+  assert.strictEqual(s.ev("M.alive.length"), 5)
+  const q2 = c.data.quiz[1]
+  for (const p of s.ev("M.alive")) s.players[p].pos = pos(!q2.ans)
+  s.until(() => s.ev("M.phase") === "INTER", 20)
+  assert.strictEqual(s.ev("M.alive.length"), 2)
+  assert.strictEqual(s.ev("M.step.kind"), "final")
+})
+
+test("TNTラン: 0.5 秒で消える、直前に赤くなる、3 層を落ちて脱落、50 秒で終了、床の復元", () => {
+  const s = fresh()
+  const c = startGame(s, "tnt_run", 6)
+  const A = c.arena
+  assert.strictEqual(s.hit("p1", "p2", 20), false, "PvP OFF")
+  for (const y of [111, 105, 99]) for (const x of [-14, 0, 14]) assert.ok(/Concrete/.test(s.block(A.center[0] + x, y, A.center[2] + x)), "3 層の床")
+  s.step(18)
+  const p = s.players.p1.pos
+  const cell = [Math.floor(p[0]), 111, Math.floor(p[2])]
+  assert.notStrictEqual(s.block(...cell), "Red Concrete", "最初の 1 秒は消えない")
+  s.until(() => s.block(...cell) === "Red Concrete", 1)
+  const t0 = s.t
+  s.until(() => s.block(...cell) === "Air", 2)
+  assert.strictEqual(s.t - t0, 500)
+  // p1 以外を動かし続けて生き残らせる
+  let k = 0
+  s.bots = () => { k++; for (const q of ["p2", "p3", "p4"]) if (s.ev("M.phase") === "PLAY") { const i = +q[1]; const n = Math.floor(k / 5) % 700; s.players[q].pos = [A.center[0] - 13 + (n % 27), 112 - (i - 2) * 6 , A.center[2] - 13 + Math.floor(n / 27)] } }
+  s.until(() => !s.ev("M.alive").includes("p1"), 8)
+  assert.ok(s.chat.some((m) => /\[脱落\] p1 {2}\(落下\)/.test(m[1])))
+  s.until(() => s.ev("M.phase") === "INTER", 60)
+  assert.ok(Math.abs(s.t - c.startAt - 50000) <= 100, "50 秒 " + (s.t - c.startAt))
+  assert.deepStrictEqual([...s.ev("M.alive")].sort(), ["p2", "p3", "p4"])
+  s.bots = () => {}
+  settle(s)
+  for (const [key, v] of BASE.world) if (s.world.get(key) !== v) assert.fail("床が戻っていない " + key)
+  assert.strictEqual([...s.world.keys()].filter((q) => !BASE.world.has(q)).length, 0)
+  assert.deepStrictEqual([...s.errors()], [])
+})
+
+test("レーザー回避: 25 ダメージ、0.6 秒の無敵、赤い画面、回復なし、HP 0 で脱落、45 秒で全員突破", () => {
+  const s = fresh()
+  const c = startGame(s, "laser_dodge", 5)
+  const d = c.data
+  const A = c.arena
+  for (const p in s.players) { assert.strictEqual(s.players[p].hp, 100); assert.strictEqual(s.players[p].opt.healthRegenAmount, 0) }
+  d.nextAt = 1e9
+  // p1 の体をずっと横切り続ける壁を置いて、当たる間隔を測る
+  const wall = () => d.lasers.splice(0, 9, { axis: 0, dir: 1, i: 14, speed: 0, moveAt: -14 / 0.0001 * 0, moving: true, drawn: false, shape: [[0, 28, 3]] })
+  for (const p in s.players) s.players[p].pos = [A.center[0] + 9, 100, A.center[2]]
+  s.players.p1.pos = A.center.slice()
+  wall()
+  d.lasers[0].speed = 1
+  d.lasers[0].moveAt = c.elapsed() - 14000
+  s.step(1)
+  assert.strictEqual(s.block(...A.center), "Red Neon", "実際のブロックで描く")
+  assert.strictEqual(s.players.p1.hp, 75)
+  assert.strictEqual(s.players.p2.hp, 100)
+  assert.deepStrictEqual([...s.players.p1.opt.cameraTint], [1, 0, 0, 0.45])
+  s.step(6)
+  assert.strictEqual(s.players.p1.opt.cameraTint, null)
+  assert.strictEqual(s.players.p1.hp, 75)
+  s.step(5)
+  assert.strictEqual(s.players.p1.hp, 75, "無敵時間中")
+  s.step(1)
+  assert.strictEqual(s.players.p1.hp, 50)
+  s.players.p1.hp = 100                           // 何かで回復しても 1 秒以内に戻す
+  s.players.p1.pos[2] += 0
+  s.players.p1.pos[0] -= 5
+  s.step(21)
+  assert.strictEqual(s.players.p1.hp, 50)
+  d.hp.p1 = 25
+  s.players.p1.pos[0] = A.center[0] + d.lasers[0].i - 14
+  s.step(1)
+  assert.ok(!s.ev("M.alive").includes("p1"), "HP 0 で脱落")
+  assert.strictEqual(s.players.p1.opt.healthRegenAmount, 0.05, "脱落したら回復も元に戻る")
+  d.lasers.length = 0
+  s.until(() => s.ev("M.phase") === "INTER", 50)
+  assert.ok(Math.abs(s.t - c.startAt - 45000) <= 100)
+  assert.strictEqual(s.ev("M.alive.length"), 4)
+  assert.strictEqual(s.players.p2.opt.healthRegenAmount, 0.05)
+  settle(s)
+  const extra = [...s.world.keys()].filter((q) => !BASE.world.has(q))
+  assert.strictEqual(extra.length, 0, "レーザーの残骸")
+  assert.deepStrictEqual([...s.errors()], [])
+})
+
+test("レーザー回避: 3 種類の形、予告、加速、どの形にも安全な場所がある、低い壁はジャンプで越えられる", () => {
+  const s = fresh()
+  const S = s.ev("LASER_SHAPES")
+  for (let k = 0; k < 500; k++) for (const n in S) {
+    const cells = new Array(29).fill(0)
+    for (const [a, b, h] of S[n](29)) { assert.ok(a >= 0 && b < 29 && a <= b && h <= 3, n + [a, b]); for (let u = a; u <= b; u++) cells[u] = h }
+    if (n === "low") assert.ok(cells.every((h) => h === 1))
+    else {
+      let far = 0
+      for (let u = 0; u < 29; u++) {      // 体が入る幅 3 以上の隙間までの距離
+        let best = 99
+        for (let g = 0; g < 27; g++) if (!cells[g] && !cells[g + 1] && !cells[g + 2]) best = Math.min(best, Math.abs(u - g - 1))
+        far = Math.max(far, best)
+      }
+      assert.ok(far <= 9, n + " 隙間まで遠すぎる " + far)
+    }
+  }
+  // 高さ 1 を越える滞空時間 (初速 8、重力 20) が、最も遅いレーザーの通過時間より長い
+  const speed = s.ev("CFG").laser.speed[0]
+  assert.ok(2 * Math.sqrt(2 * (64 / 40 - 1.05) / 20) > (1 + 0.7) / speed + 1 / speed - 0.2, "跳び越えられない")
+  const T = s.ev("touchesRect")
+  const low = [[0, 100, 0], [0, 100, 9]]
+  assert.ok(T([0.5, 100, 5], low) && T([1.32, 100, 5], low) && !T([1.4, 100, 5], low) && !T([0.5, 101.2, 5], low) && T([0.5, 101, 5], low))
+  const c = startGame(s, "laser_dodge", 6)
+  const seen = []
+  let warn = false
+  s.bots = () => { for (const p in s.players) if (s.ev("M.phase") === "PLAY") c.data.hp[p] = 100; for (const l of c.data.lasers) { if (!seen.includes(l)) seen.push(l); if (!l.moving && l.drawn) warn = true } }
+  s.until(() => s.ev("M.phase") === "INTER", 60)
+  assert.ok(warn)
+  assert.ok(seen.length >= 15 && seen.length <= 24, "本数 " + seen.length)
+  assert.ok(seen[0].speed < 6.5 && seen[seen.length - 1].speed > 9.4)
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i].speed > seen[i - 1].speed)
+  s.bots = () => {}
+  settle(s)
+  assert.strictEqual([...s.world.keys()].filter((q) => !BASE.world.has(q)).length, 0)
+  assert.deepStrictEqual([...s.errors()], [])
+})
+
+// ---- 必ず 2 人を残して最終戦へつなぐ ----
+// 指定した人数まで即座に減らすタイプ A / B のゲーム
+const CUT = (id, category, left) => ({
+  id, name: id, category, arena: "knockout", init(ctx) { ctx.players().forEach((p, i) => ctx.spawn(p, [i, 100, 60.5])) },
+  tick(ctx) { if (ctx.elapsed() > 500) { ctx.floor = 0; ctx.players().slice(left).forEach((p) => ctx.eliminate(p, "test")); ctx.finish() } }, onEliminate() {}, cleanup() {},
+})
+
+test("分岐: 人数とラウンドごとの種類、抽選の範囲、目標人数", () => {
+  const s = fresh()
+  s.ctx.T2 = { ...TEAM(2) }
+  s.ctx.T4 = { ...TEAM(4) }
+  s.ev("GAMES_TEAM_2.push(T2); GAMES_TEAM_4.push(T4)")
+  fill(s, 20)
+  s.until(() => s.ev("M.phase") === "INTER", 60)
+  const all = Object.keys(s.players)
+  const M = s.ev("M")
+  for (const max of [1, 2, 3, 5]) for (let round = 0; round < max + 2; round++) for (let n = 1; n <= 20; n++) {
+    M.maxRounds = max; M.round = round
+    s.ev("M").alive = s.ev("Array.from").call(s.ev("Array"), all.slice(0, n))
+    const kind = s.ev("evaluateNextStep()")
+    const want = n === 1 ? "champion" : n === 2 ? "final" : round + 1 < max ? "normal" : round + 1 === max ? "semifinal" : "overtime"
+    assert.strictEqual(kind, want)
+    if (n === 1) continue
+    const cats = [...new Set(s.ev("candidates().map((c) => c.category)"))].sort().join()
+    const pool = n === 2 ? "FINAL" : want !== "normal" ? "A" : n === 3 ? "A,B" : n < 8 ? "A,B,TEAM2" : "A,B,TEAM2,TEAM4"
+    assert.strictEqual(cats, pool, "n=" + n + " " + kind)
+    if (n > 2) assert.strictEqual(s.ev(`targetFor(${n}, M.round + 1)`), want === "normal" ? Math.max(2, Math.floor(n / 2)) : 2)
+  }
+})
+
+test("準決勝: 必ずタイプ A で残り 2 人、特別演出を表示", () => {
+  const s = fresh({ bots: bots(0.8) })
+  fill(s, 3)
+  s.join("p4")
+  s.until(() => s.ev("M.phase") === "INTER", 60)
+  s.leave("p4")                                   // 4 人開始は最大 2 ラウンド
+  s.ev("M").maxRounds = 1
+  s.step(1)
+  assert.strictEqual(s.ev("M.step.kind"), "semifinal")
+  s.until(() => /生き残れるのは2人だけ/.test(s.mid("p1")[0]), 10)
+  assert.strictEqual(s.mid("p1")[0], "【準決勝】 生き残れるのは2人だけ！")
+  s.until(() => s.ev("M.phase") === "starting", 10)
+  assert.strictEqual(s.ev("M.ctx.category + M.ctx.targetSurvivors"), "A2")
+  s.until(() => s.ev("M.phase") === "INTER", 200)
+  assert.strictEqual(s.ev("M.alive.length"), 2)
+  assert.strictEqual(s.ev("M.step.kind"), "final")
+  assert.deepStrictEqual([...s.errors()], [])
+})
+
+test("延長戦: 準決勝で 3 人以上残ったら、2 人になるまで最終戦へ進まない", () => {
+  for (const [lefts, over] of [[[4, 2], 1], [[4, 3, 2], 2], [[5, 5, 5, 5], 3]]) {
+    const s = fresh()
+    let i = 0
+    s.ctx.G = CUT("cut", "A", 0)
+    s.ctx.G.tick = (ctx) => { if (ctx.elapsed() > 500 && !ctx.data.done) { ctx.data.done = true; const left = lefts[i++]; ctx.players().slice(left).forEach((p) => ctx.eliminate(p, "test")); ctx.finish() } }
+    s.ev("GAMES_TYPE_A.splice(0, 99, G)")
+    fill(s, 6)
+    s.until(() => s.ev("M.phase") === "INTER", 60)
+    s.ev("M").maxRounds = 1
+    s.ev("M.step = null; enterInter(true)")
+    let kinds = []
+    s.until(() => { const c = s.ev("M.ctx"); if (c && c.step !== kinds[kinds.length - 1] + "" || (c && c !== s.last)) { if (c && c !== s.last) { s.last = c; kinds.push(c.step); if (!c.isFinal) assert.strictEqual(c.targetSurvivors, 2) } } return c && c.isFinal }, 200)
+    assert.deepStrictEqual(kinds, ["semifinal", ...new Array(over).fill("overtime"), "final"])
+    assert.strictEqual(s.ev("M.alive.length"), 2)
+    assert.ok(s.chat.some((c) => /^\[延長戦\]/.test(c[1])))
+    assert.strictEqual(s.chat.some((c) => /延長戦の人数調整/.test(c[1])), over === 3)
+  }
+})
+
+test("全員脱落の救済: 時刻順の記録から最後の 2 人、同着はランダム、退出者は除く", () => {
+  const picks = {}
+  for (let k = 0; k < 40; k++) {
+    const s = fresh()
+    s.ctx.G = CUT("wipe", "B", 0)
+    s.ctx.G.tick = (ctx) => {
+      ctx.floor = 0; ctx.endAt = -1
+      const t = ctx.elapsed()
+      const out = t > 1500 ? ["p3", "p4", "p5", "p6"] : t > 1000 ? ["p2"] : t > 500 ? ["p1"] : []
+      for (const p of out) ctx.eliminate(p, "test")
+    }
+    s.ev("GAMES_TYPE_B.push(G)")
+    s.ctx.G.onEliminate = () => {}
+    startGame(s, "wipe", 6)
+    s.step(12)
+    if (k % 2) s.leave("p2")
+    s.ev("M.ctx.endAt = -1")
+    s.until(() => s.ev("M.alive.length") === 0 || s.ev("M.phase") === "INTER", 5)
+    if (s.ev("M.phase") === "PLAY") s.ev("endRound()")
+    const alive = [...s.ev("M.alive")].sort()
+    assert.strictEqual(alive.length, 2)
+    assert.ok(alive.every((p) => ["p3", "p4", "p5", "p6"].includes(p)), alive.join())
+    picks[alive.join()] = 1
+    assert.strictEqual(s.ev("M.step.kind"), "final")
+    assert.strictEqual(s.ev("M.next.isFinal"), true)
+    for (const p of alive) { assert.strictEqual(s.ev("P")[p].mode, "alive"); assert.strictEqual(s.ev("P")[p].zone, "lobby") }
+    const order = [...s.ev("M.roundEliminationOrder")]
+    assert.ok(order.every((e, i) => !i || e.at >= order[i - 1].at), "時刻順")
+    s.until(() => s.ev("M.phase") === "PLAY" && s.ev("M.ctx.isFinal"), 40)
+    assert.deepStrictEqual([...s.errors()], [])
+  }
+  assert.ok(Object.keys(picks).length >= 3, "ランダムになっていない")
+  // 最後の脱落が 1 人ずつなら、その順番どおりに選ぶ
+  const s = fresh()
+  fill(s, 6)
+  s.until(() => s.ev("M.phase") === "INTER", 60)
+  s.ev("M.roundEliminationOrder = ['p4', 'p1', 'p6', 'p2'].map((pid, i) => ({ pid, name: pid, at: i, rank: 0, left: pid === 'p6' })); M.alive = []; evaluateNextStep()")
+  assert.deepStrictEqual([...s.ev("M.alive")], ["p2", "p1"])
+})
+
+test("途中退出: タイプ A は目標人数で即終了、残り 2 人で最終戦、1 人で優勝", () => {
+  const s = fresh()
+  const c = startGame(s, "parkour_race", 6)
+  assert.strictEqual(c.targetSurvivors, 3)
+  s.leave("p1"); s.leave("p2")
+  assert.strictEqual(s.ev("M.phase"), "PLAY")
+  s.leave("p3")
+  assert.strictEqual(s.ev("M.phase"), "INTER", "その瞬間に終了")
+  assert.strictEqual(s.ev("M.step.kind"), "semifinal")
+  // インターバル中に 2 人になると、次は最終戦
+  const t0 = s.t
+  s.step(20 * 12)
+  s.leave("p4")
+  s.step(1)
+  assert.strictEqual(s.ev("M.step.kind"), "final")
+  assert.strictEqual(s.ev("M.next.isFinal"), true)
+  assert.ok(s.chat.some((m) => /^\[ベット\] 最終戦の開始と同時に締め切ります/.test(m[1])))
+  s.until(() => s.ev("M.phase") === "starting", 10)
+  assert.ok(Math.abs(s.t - t0 - 15000) <= 50)
+  assert.ok(s.chat.some((m) => /^\[ベット\] 受付を締め切りました/.test(m[1])))
+  // タイプ B の途中で残り 2 人
+  const q = fresh()
+  startGame(q, "tnt_run", 4)
+  q.leave("p1"); q.leave("p2")
+  assert.strictEqual(q.ev("M.step.kind"), "final")
+  q.leave("p3")
+  q.step(1)
+  assert.strictEqual(q.ev("M.phase"), "WIN")
+  assert.strictEqual(q.ev("M.winner"), "p4")
+  assert.deepStrictEqual([...q.errors()], [])
+})
+
+test("不戦勝: 最終戦の直前 / 開始前演出 / 最終戦中に片方が抜けても、優勝賞金とベット配当が出る", () => {
+  for (const when of ["INTER", "starting", "PLAY"]) {
+    const s = fresh()
+    startGame(s, "knockout", 5)
+    s.ev("M.ctx.eliminate('p5', 'x')")
+    s.step(1)
+    s.ev("P.p5.save.c = 1000; syncShop('p5')")
+    const o = s.shop.bet.bet100.userInput.dropdownOptions.find((x) => /p1$/.test(x))
+    assert.ok(s.buy("p5", "bet", "bet100", o))
+    const odds = s.ev("BETS.list[0].odds")
+    s.ev("M.ctx.eliminate('p3', 'x'); M.ctx.eliminate('p4', 'x')")
+    s.step(1)
+    assert.strictEqual(s.ev("M.step.kind"), "final")
+    s.until(() => s.ev("M.phase") === when, 30)
+    const c1 = s.ev("P.p1.save.c")
+    const c5 = s.ev("P.p5.save.c")
+    s.leave("p2")
+    s.step(1)
+    assert.strictEqual(s.ev("M.phase"), "WIN")
+    assert.strictEqual(s.ev("M.winner"), "p1")
+    assert.ok(s.ev("P.p1.save.c") >= c1 + 1500)
+    assert.ok(s.ev("P.p5.save.c") >= c5 + 100 * odds, "配当")
+    assert.strictEqual(s.ev("P.p1.save.w"), 1)
+    s.until(() => s.ev("M.phase") === "LOBBY", 20)
+    assert.deepStrictEqual([...s.errors()], [])
+  }
+})
+
+test("最終戦のレース: 先にゴールした方が優勝", () => {
+  const s = fresh()
+  s.join("p1"); s.join("p2"); s.join("p3"); s.join("p4")
+  s.until(() => s.ev("M.phase") === "INTER", 60)
+  s.ev("M").forced = "final_race"
+  s.leave("p3"); s.leave("p4")
+  s.until(() => s.ev("M.phase") === "PLAY", 30)
+  assert.strictEqual(s.ev("M.ctx.game.id"), "final_race")
+  s.step(5)
+  s.players.p2.pos = s.ev("CFG").arenas.parkourRace.goal.slice()
+  s.step(2)
+  assert.strictEqual(s.ev("M.phase"), "WIN")
+  assert.strictEqual(s.ev("M.winner"), "p2")
+  assert.deepStrictEqual([...s.errors()], [])
+})
+
 test("!next で次のゲームを指定できる", () => {
   const s = fresh()
   s.join("owner", { dbId: "db_owner" })
@@ -1387,9 +1918,11 @@ test("!next で次のゲームを指定できる", () => {
 
 if (require.main === module) {
   let fail = 0
-  const only = process.argv[2]      // 名前の一部を渡すと、そのテストだけ実行する
-  for (const [name, fn] of TESTS) {
-    if (only && !name.includes(only)) continue
+  // 名前の一部を渡すと、そのテストだけ実行する。--part 1/4 なら 4 分割した 1 つ目だけ (同時に動かすと速い)
+  const only = process.argv[2] === "--part" ? "" : process.argv[2]
+  const [part, parts] = process.argv[2] === "--part" ? process.argv[3].split("/").map(Number) : [1, 1]
+  for (const [i, [name, fn]] of TESTS.entries()) {
+    if ((only && !name.includes(only)) || i % parts !== part - 1) continue
     try {
       fn()
       console.log("OK    " + name)

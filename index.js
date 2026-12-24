@@ -42,6 +42,7 @@ const CFG = {
   intermission: { resultSec: 5, betSec: 10, totalSec: 15 },   // 0-5 結果 / 5-10 ベット / 10-15 抽選
   roundsByPlayers: [[3, 1], [6, 2], [10, 3], [15, 4], [9999, 5]],  // [この人数以下, 最大ラウンド数]
   teamMinPlayers: { TEAM2: 4, TEAM4: 8 },
+  maxOvertime: 3,            // 準決勝で 2 人に絞れなかった時の延長戦の上限 (ゲームの異常で終わらなくなるのを防ぐ)
 
   // ---- 報酬 ----
   startCoins: 100,           // 初参加時の所持コイン
@@ -168,10 +169,39 @@ const CFG = {
       fallY: yAt(-6),
     },
     // [colorDash] カラーダッシュ : 28 x 28 の平らな床 (床の色はゲーム中に塗り替わる)
-    //   実座標 x -54〜-27 / z 46〜73 / 床 y 99
+    //   実座標 x -54〜-27 / z 46〜73 / 床 y 99 (床の色は開始時とラウンドごとに自動で塗り替える)
     colorDash: {
       name: "カラーダッシュ",
       center: at(-39.5, 0, 60.5), tiles: 7, tileSize: 4,
+      fallY: yAt(-6),
+    },
+    // [redLight] だるまさんがころんだ : +x 方向へ進む直線コース
+    //   実座標 x -40〜40 / z -42〜-26 / 床 y 99。スタート (-36.5, 100, -33.5) / ゴールライン x 33 (これより先が安全)
+    redLight: {
+      name: "だるまさんがころんだ",
+      start: at(-36.5, 0, -33.5), startSpread: [2, 6],       // スタート時に x, z へばらける幅
+      goal: at(33.5, 0, -33.5), halfWidth: 7,                // ゴールラインの中央 / コースの幅の半分
+      fallY: yAt(-6),
+    },
+    // [ox] ステルス〇×ゲーム : 左 (-x 側) が〇の緑床、右 (+x 側) が×の赤床、中央に幅 3 の通路
+    //   実座標 x -14〜14 / z -70〜-52 / 床 y 99 (不正解側の床と通路は 1 問ごとに消えて戻る)
+    ox: {
+      name: "ステルス〇×ゲーム",
+      center: at(0.5, 0, -60.5), aisle: 1, side: 12, halfZ: 8,   // 通路の幅の半分 / 片側の幅 / 奥行きの半分
+      fallY: yAt(-6),
+    },
+    // [tntRun] TNTラン : 3 層の床。center は一番上の層の足元
+    //   実座標 x -76〜-46 / z -76〜-46 / 床 y 111, 105, 99 (3 層とも開始前に自動で張り直す)
+    tntRun: {
+      name: "TNTラン",
+      center: at(-60.5, 12, -60.5), half: 14, layers: 3, layerGap: 6,
+      fallY: yAt(-5),
+    },
+    // [laser] レーザー回避 : 壁に囲まれた四角い部屋 (レーザーが動く範囲は中心から 14 マス)
+    //   実座標 x 45〜75 / z -76〜-46 / 床 y 99
+    laser: {
+      name: "レーザー回避",
+      center: at(60.5, 0, -60.5), half: 15,
       fallY: yAt(-6),
     },
     // [finalPvp] 最終戦 1対1 PvP : 21 x 21 の闘技場
@@ -188,6 +218,12 @@ const CFG = {
   bombTag: { fuseSec: 15, tagbackSec: 1, twoBombsFrom: 8 },   // 爆発まで / やり返し禁止 / この人数以上で爆弾 2 個
   knockout: { shrinkSec: 15, shrink: 2, warnSec: 3, power: 12, lift: 5 },   // power, lift = ノックバック棒の強さ
   pvpSafeSec: 5,             // PvPサバイバルの散開タイム
+  redLight: { greenSec: [3, 5], redSec: [2, 3], graceMs: 400, moveLimit: 0.3 },   // 赤になってからの猶予 / 脱落になる移動距離
+  colorDash: { limitSec: [4, 3.5, 3, 2.5, 2], safeTiles: [10, 9, 8, 7, 6], dropSec: 3 },   // ラウンドごとの猶予と安全な床の枚数
+  ox: { questions: 4, answerSec: 10, revealSec: 4, calcPool: 40 },    // 出題数 / 回答時間 / 発表から次まで / 計算問題の枠
+  tntRun: { breakMs: 500, startMs: 1000 },                             // 踏んでから消えるまで / START! から消え始めるまで
+  // レーザー: 体力 / 1 回のダメージ / 無敵時間 / 速さ (マス毎秒) と出現間隔は [開始時, 終了時]
+  laser: { hp: 100, damage: 25, invulnMs: 600, speed: [6, 10], everyMs: [3200, 1500], warnMs: 1200, block: "Red Neon", warnBlock: "Orange Neon" },
 }
 
 
@@ -708,6 +744,33 @@ function setMoveLock(pid, on) {
   applyLobbyPerks(pid)
 }
 
+// ゲーム中だけ変えるクライアントオプション。place() でエリアを移す時に必ずここの値へ戻す。
+const GAME_OPTS = { healthRegenAmount: 0.05, cameraTint: null }
+
+function resetGameOpts(pid) {
+  const st = P[pid]
+  if (!st) return
+  for (const k in GAME_OPTS) if (st.opt[k] !== undefined) setOpt(pid, k, GAME_OPTS[k])
+}
+
+// お互いの姿を見えなくしている組み合わせ。HIDDEN[a][b] = true なら a と b は見えない
+const HIDDEN = {}
+
+function setPairHidden(a, b, hide) {
+  if (!!(HIDDEN[a] && HIDDEN[a][b]) === hide) return
+  for (const [x, y] of [[a, b], [b, a]]) {
+    HIDDEN[x] = HIDDEN[x] || {}
+    if (hide) HIDDEN[x][y] = true
+    else delete HIDDEN[x][y]
+    if (P[x] && P[y]) call("setOtherEntitySetting", x, y, "canSee", !hide)
+  }
+}
+
+function revealPlayer(pid) {
+  for (const q of Object.keys(HIDDEN[pid] || {})) setPairHidden(pid, q, false)
+  delete HIDDEN[pid]
+}
+
 // ---- ショップ定義 ----
 function setupShop() {
   const cat = (key, title, prio, desc) =>
@@ -1196,6 +1259,8 @@ function tickBuilder() {
   let rects = CFG.build.rectsPerTick
   for (const g of BUILDER.groups.slice()) {
     if (g.retryAt > now) continue
+    // ラウンド用の床や壁は、部屋そのものができてから。先に床を張ると、自作の部屋と間違えて壁が建たなくなる
+    if (g.key.startsWith("stage:") && isBuilding("room:" + g.key.slice(6))) continue
     if (g.plan) {
       if (rects > 0 && checkBuild(g, now)) rects = stepPlan(g, rects, now)
     } else if (budget > 0 && checkBuild(g, now)) budget = stepBuild(g, budget, now)
@@ -1378,7 +1443,7 @@ function generateRoom(key) {
   if (!ROOM_TEMPLATES[key] || isBuilding("room:" + key)) return
   if (refreshRoom(key) === true && roomFlag(key) !== "building") return
   enqueueBuild("room:" + key, ROOM_TEMPLATES[key](CFG.arenas[key]), {
-    plan: roomPlan(key), label: CFG.arenas[key].name + "の部屋", priority: 95, precheck: roomCheck(key, false), onDone: () => roomBuilt(key),
+    plan: roomPlan(key), label: CFG.arenas[key].name + "の部屋", priority: 110, precheck: roomCheck(key, false), onDone: () => roomBuilt(key),
   })
 }
 
@@ -1772,6 +1837,70 @@ const ROOM_TEMPLATES = {
       near(x, z, m.start) ? "Lime Concrete" : near(x, z, m.goal) ? "Block of Gold" : (x + z) % 2 ? "Gray Concrete" : "Black Concrete")]
   },
   colorDash: (a) => dashFloor(a),
+  // 直線コース。手前がスタート (緑)、奥がゴール (黄)、突き当たりの壁に信号
+  redLight(a) {
+    const c = floor3(a.start)
+    const line = Math.floor(a.goal[0])
+    const x0 = c[0] - 3
+    const x1 = line + 7
+    const w = a.halfWidth + 1
+    const [s0, s1] = signalRect(a)
+    return [box([x0, c[1] - 1, c[2] - w], [x1, c[1] + 6, c[2] + w], (x, y, z) => {
+      const dy = y - c[1] + 1
+      const side = Math.abs(z - c[2]) === w
+      const end = x === x0 || x === x1
+      if (dy === 0) {
+        if (side || end) return "Obsidian"
+        if (x === line) return "Block of Gold"
+        if (x > line) return "Yellow Concrete"
+        if (x <= c[0] + 2) return "Lime Concrete"
+        return Math.floor((x - x0) / 5) % 2 ? "Gray Concrete" : "Light Gray Concrete"
+      }
+      if (x === x1) return y >= s0[1] && y <= s1[1] && z >= s0[2] && z <= s1[2] ? "Gray Neon" : "Darkstone Bricks"
+      if (!side && !end) return "Air"
+      return dy <= 4 ? (dy === 4 ? "Block of Gold" : "Darkstone Bricks") : "Air"
+    })]
+  },
+  // 左が〇 (緑)、右が× (赤)。正面の壁に大きな〇と×
+  ox(a) {
+    const c = floor3(a.center)
+    const wx = a.aisle + a.side + 1
+    const wz = a.halfZ + 1
+    const mid = a.aisle + a.side / 2 + 1
+    return [box([c[0] - wx, c[1] - 1, c[2] - wz], [c[0] + wx, c[1] + 8, c[2] + wz], (x, y, z) => {
+      const dx = x - c[0]
+      const dz = z - c[2]
+      const dy = y - c[1] + 1
+      const wall = Math.abs(dx) === wx || Math.abs(dz) === wz
+      if (dy === 0) {
+        if (wall) return "Obsidian"
+        return Math.abs(dx) <= a.aisle ? "White Concrete" : dx < 0 ? "Lime Concrete" : "Red Concrete"
+      }
+      if (!wall) return "Air"
+      if (dz === wz && Math.abs(dx) > a.aisle && Math.abs(dx) < wx) {
+        const u = Math.abs(Math.abs(dx) - mid)
+        const v = Math.abs(dy - 5)
+        const ring = Math.max(u, v) === 3 && u + v < 6
+        const cross = u === v && u <= 3
+        if (dx < 0 ? ring : cross) return "White Concrete"
+        return dx < 0 ? "Green Concrete" : "Dark Red Brick"
+      }
+      return dy === 9 ? "Block of Gold" : "Darkstone Bricks"
+    })]
+  },
+  // 3 層の床を囲むガラスの塔
+  tntRun(a) {
+    const c = floor3(a.center)
+    const w = a.half + 1
+    const low = c[1] - 1 - (a.layers - 1) * a.layerGap
+    const walls = box([c[0] - w, low, c[2] - w], [c[0] + w, c[1] + 4, c[2] + w], (x, y, z) => {
+      const r = Math.max(Math.abs(x - c[0]), Math.abs(z - c[2]))
+      if (r === w) return Math.abs(x - c[0]) === Math.abs(z - c[2]) || (c[1] - 1 - y) % a.layerGap === 0 ? "Obsidian" : "Black Glass"
+      return y <= c[1] - 1 && (c[1] - 1 - y) % a.layerGap === 0 ? null : "Air"
+    })
+    return [walls].concat(tntFloors(a))
+  },
+  laser: (a) => walledRoom(a, () => null),
   finalPvp: (a) => octagonArena(a.center, a.radius, { window: "Glass" }),
 }
 
@@ -1984,6 +2113,8 @@ function place(pid, zone, pos, face) {
   st.locked = false
   st.hitBy = null
   leaveCombat(pid)
+  revealPlayer(pid)
+  resetGameOpts(pid)
   call("clearInventory", pid)
   healFull(pid)
   applyLobbyPerks(pid)
@@ -2216,6 +2347,9 @@ const M = {
   alive: [],           // 生存者の pid
   out: [],             // 脱落者 { pid, name, round }
   round: 0, maxRounds: 0,
+  step: null,          // evaluateNextStep() の結果 { kind, aliveCount, round }
+  roundEliminationOrder: [],   // このラウンドの脱落者を時刻順に記録 { pid, name, at, rank, left }
+  retriedA: false,
   next: null,          // 次のゲーム { game, category, isFinal, target }
   ctx: null,           // 進行中ゲームのコンテキスト
   lastGameId: "", broken: {}, forced: "",   // forced: !next で指定された次のゲーム
@@ -2260,13 +2394,66 @@ function gamePool(category, aliveCount) {
     .map((game) => ({ game, category }))
 }
 
+// ---- 次の分岐の判定 (必ず 2 人を残して最終戦へつなぐ) ----
+// ラウンド終了時、インターバルに入る直前に必ず呼ぶ。インターバル中に人数が変わった時も呼び直す。
+//   champion  1 人     : その人の優勝
+//   final     2 人     : ラウンド数に関係なく最終戦
+//   normal    3 人以上 : 通常ラウンド
+//   semifinal 3 人以上 : 最終戦の直前。タイプ A で必ず 2 人に絞る
+//   overtime  3 人以上 : 準決勝で絞りきれなかった時の延長戦。2 人になるまで最終戦へ進まない
+//   abort     0 人     : 救済できる人もいない (全員退出)
+function evaluateNextStep() {
+  if (!M.alive.length) rescueLastTwo()
+  const n = M.alive.length
+  const round = M.round + 1
+  const kind = n === 0 ? "abort" : n === 1 ? "champion" : n === 2 ? "final"
+    : round < M.maxRounds ? "normal" : round === M.maxRounds ? "semifinal" : "overtime"
+  const before = M.step ? M.step.kind : ""
+  M.step = { kind, aliveCount: n, round }
+  if (kind === "final" && before !== "final") {
+    sayAll("[最終戦] 残り 2 人。次は 1対1 の最終戦です", COL.red)
+    sayAll("[ベット] 最終戦の開始と同時に締め切ります。予想はインターバル中にどうぞ", COL.gold)
+  } else if (kind === "overtime") {
+    sayAll("[延長戦] まだ " + n + " 人残っています。2 人になるまで続きます", COL.red)
+  }
+  return kind
+}
+
+// 全員脱落の救済。最後に脱落した上位 2 人 (同着ならランダム) を生存に戻す。退出した人は対象外。
+function rescueLastTwo() {
+  const list = shuffled(M.roundEliminationOrder.filter((e) => !e.left && P[e.pid]))
+    .sort((a, b) => b.at - a.at || b.rank - a.rank)
+  for (const e of list.slice(0, 2)) {
+    revive(e.pid, "救済")
+    place(e.pid, "lobby")
+  }
+}
+
+// 判定の結果、試合が続くなら true。優勝や中止ならここで処理する。
+function proceed() {
+  const kind = evaluateNextStep()
+  if (kind === "champion") champion(M.alive[0])
+  else if (kind === "abort") abortMatch("生存者がいなくなったため試合を終了しました")
+  else return true
+  return false
+}
+
+const mustNarrow = () => M.step && (M.step.kind === "semifinal" || M.step.kind === "overtime")
+const STEP_NAME = { final: "最終戦", semifinal: "準決勝", overtime: "延長戦" }
+
 // 今の生存人数で抽選できるゲームの一覧
 function candidates() {
   const n = M.alive.length
   if (n <= 2) return gamePool("FINAL", n)
-  const roundNo = M.round + 1
-  const typeA = gamePool("A", n)
-  if (roundNo >= M.maxRounds && typeA.length) return typeA   // 最終戦の直前は必ず残り 2 人に絞る
+  let typeA = gamePool("A", n)
+  if (mustNarrow()) {                       // 準決勝と延長戦はタイプ A だけ
+    if (!typeA.length && !M.retriedA) {     // 使えないと判定したタイプ A を、1 度だけ候補に戻して試す
+      M.retriedA = true
+      for (const g of GAMES_TYPE_A) if (g && g.id) delete M.broken[g.id]
+      typeA = gamePool("A", n)
+    }
+    if (typeA.length) return typeA
+  }
   let pool = typeA.concat(gamePool("B", n))
   if (n >= CFG.teamMinPlayers.TEAM2) pool = pool.concat(gamePool("TEAM2", n))
   if (n >= CFG.teamMinPlayers.TEAM4) pool = pool.concat(gamePool("TEAM4", n))
@@ -2315,7 +2502,8 @@ function chooseNext() {
   const picked = forced || pickRandom(fresh.length ? fresh : pool)
   M.next = {
     game: picked.game, category: picked.category, isFinal: picked.category === "FINAL",
-    target: picked.category === "A" ? targetFor(n, M.round + 1) : 0,
+    target: picked.category === "A" ? targetFor(n, M.round + 1) : picked.category === "FINAL" ? 1 : 0,
+    step: M.step.kind,
     names: pool.map((c) => c.game.name),
   }
   M.waitSince = 0
@@ -2329,7 +2517,8 @@ function nextStillValid() {
   const n = M.alive.length
   const x = M.next
   if (!x) return false
-  if (x.isFinal !== (n <= 2)) return false
+  if (x.isFinal !== (n <= 2) || x.step !== M.step.kind) return false
+  if (x.category === "A") x.target = targetFor(n, M.round + 1)
   if (x.category === "TEAM2" && n < CFG.teamMinPlayers.TEAM2) return false
   if (x.category === "TEAM4" && n < CFG.teamMinPlayers.TEAM4) return false
   return n >= (x.game.minPlayers || 0)
@@ -2372,6 +2561,9 @@ function startMatch() {
   M.next = null
   M.ctx = null
   M.lastGameId = ""
+  M.step = null
+  M.roundEliminationOrder = []
+  M.retriedA = false
   M.broken = {}
   M.betClosed = false
   M.result = null
@@ -2390,6 +2582,8 @@ function startMatch() {
 // ---- 15 秒インターバル ----
 // first = true の時は、結果とベットを飛ばして抽選 (残り 5 秒) から始める
 function enterInter(first) {
+  if (!proceed()) return
+  if (M.step.kind === "overtime") first = true      // 延長戦はすぐに抽選へ進む
   M.phase = "INTER"
   M.ctx = null
   M.interStart = nowMs() - (first ? CFG.intermission.betSec * 1000 : 0)
@@ -2431,7 +2625,8 @@ function showBetRanking() {
 function tickRoulette(t) {
   const span = (CFG.intermission.totalSec - CFG.intermission.betSec) * 1000
   const decideAt = span * 0.7
-  const title = M.next.isFinal ? "最終戦 抽選中" : "第" + (M.round + 1) + "ゲーム 抽選中"
+  const stage = STEP_NAME[M.step.kind] || "第" + (M.round + 1) + "ゲーム"
+  const title = stage + " 抽選中"
   if (t < decideAt) {
     const f = t / decideAt
     const idx = Math.floor((1 - (1 - f) * (1 - f)) * 26)   // だんだん遅くなる
@@ -2443,17 +2638,21 @@ function tickRoulette(t) {
   } else if (M.rouletteIdx !== 999) {
     M.rouletteIdx = 999
     const label = M.next.game.name + (M.next.category === "A" ? "  (残り" + M.next.target + "人まで)" : "")
-    centerAll(M.next.game.name, (M.next.isFinal ? "最終戦" : "第" + (M.round + 1) + "ゲーム") + " 決定" +
-      (M.next.category === "A" ? "  残り" + M.next.target + "人になるまで" : ""), 2000, COL.gold)
+    if (mustNarrow()) {          // 準決勝と延長戦の特別演出
+      centerAll("【" + stage + "】 生き残れるのは2人だけ！", "次のゲーム: " + M.next.game.name, 2000, COL.red, [44, 26])
+      sayAll("【" + stage + "】 生き残れるのは2人だけ！", COL.red)
+      soundAll("ominousBellHit", 0.8, 0.8)
+    } else {
+      centerAll(M.next.game.name, stage + " 決定" + (M.next.category === "A" ? "  残り" + M.next.target + "人になるまで" : ""), 2000, COL.gold)
+    }
     sayAll("[抽選] 次のゲームは " + label, COL.gold)
     soundAll("horrorAccent1", 0.6, 1)
   }
 }
 
 function tickInter(now) {
-  const n = M.alive.length
-  if (n === 0) return abortMatch("生存者がいなくなったため試合を終了しました")
-  if (n === 1) return champion(M.alive[0])
+  // 途中退出で人数が変わったら、分岐を判定し直す
+  if (M.alive.length !== M.step.aliveCount && !proceed()) return
   if (!nextStillValid()) {
     chooseNext()
     M.rouletteIdx = -1
@@ -2519,8 +2718,11 @@ function startRound() {
   const x = M.next
   M.next = null
   M.lastGameId = x.game.id
-  if (x.isFinal) M.betClosed = true
-  else M.round++
+  M.roundEliminationOrder = []
+  if (x.isFinal) {
+    M.betClosed = true
+    sayAll("[ベット] 受付を締め切りました", COL.gold)
+  } else M.round++
   if (x.category === "A") x.target = targetFor(M.alive.length, M.round)   // 抽選後に退出した人の分を反映
 
   const teams = x.category === "TEAM2" ? makeTeams(2) : x.category === "TEAM4" ? makeTeams(4) : null
@@ -2550,7 +2752,7 @@ function startRound() {
     return
   }
   const rule = typeof x.game.rule === "function" ? guard("rule", () => x.game.rule(ctx), "") : x.game.rule || ""
-  sayAll((x.isFinal ? "[最終戦] " : "[第" + M.round + "ゲーム] ") + x.game.name + (rule ? "  -  " + rule : ""), COL.red)
+  sayAll("[" + (STEP_NAME[x.step] || "第" + M.round + "ゲーム") + "] " + x.game.name + (rule ? "  -  " + rule : ""), COL.red)
   ctx.ruleText = rule
   for (const pid of M.alive) setMoveLock(pid, true)
   refreshBetShop()
@@ -2560,7 +2762,7 @@ function startRound() {
 function makeCtx(x, teams) {
   const now = nowMs()
   const ctx = {
-    game: x.game, category: x.category, isFinal: x.isFinal, targetSurvivors: x.target,
+    game: x.game, category: x.category, isFinal: x.isFinal, step: x.step, targetSurvivors: x.target,
     arena: CFG.arenas[x.game.arena] || null,
     round: M.round, teams, data: {}, score: {}, teamScore: [0, 0, 0, 0],
     startAt: now + CFG.startingSec * 1000, started: false, countShown: -1,
@@ -2609,7 +2811,7 @@ function makeCtx(x, teams) {
     finishTeams(winners) {
       if (!teams || ctx.over) return
       const win = Array.isArray(winners) ? winners : [winners]
-      ctx.floor = 1
+      ctx.floor = win.some((i) => teams[i] && teams[i].some((pid) => M.alive.indexOf(pid) >= 0)) ? 1 : 2   // 勝ったチームがいなければ 2 人残す
       teams.forEach((t, i) => {
         if (win.indexOf(i) < 0) for (const pid of t) ctx.eliminate(pid, "チーム敗北")
       })
@@ -2625,6 +2827,14 @@ function makeCtx(x, teams) {
     setStatus(text) { ctx.status = text },                      // 右側の情報欄 (全員)
     setStatusOf(pid, text) { ctx.statusOf[pid] = text || "" },   // 右側の情報欄 (その人だけに追加する行。空で消える)
     setCells: (cells, block) => setCells(cells, block),
+    fill: (min, max, block) => call("setBlockRect", min, max, block),   // 直方体をまとめて置く
+    // ゲーム中だけの設定 (GAME_OPTS にあるもの)。脱落時と終了時に自動で元へ戻る
+    setOption: (pid, name, value) => setOpt(pid, name, value),
+    // 生存者どうしの姿を隠す / 見せる。脱落時と終了時は自動で見えるように戻る
+    hidePlayers(on) {
+      const ids = ctx.players()
+      ids.forEach((a, i) => { for (const b of ids.slice(i + 1)) setPairHidden(a, b, on) })
+    },
   }
   return ctx
 }
@@ -2646,16 +2856,17 @@ function makeTeams(count) {
   return teams
 }
 
-function revive(pid) {
+function revive(pid, label) {
+  const tag = label || "敗者復活"
   const st = P[pid]
   if (!st) return
   M.out = M.out.filter((o) => o.pid !== pid)
   M.alive.push(pid)
   st.mode = "alive"
   leaveCombat(pid)
-  refundBets(st.dbId, "敗者復活のためベット返金")
-  sayAll("[敗者復活] " + st.name + " が復帰！", COL.green)
-  centerAll("[敗者復活]", st.name + " が復帰！", 2500, COL.green)
+  refundBets(st.dbId, tag + "のためベット返金")
+  sayAll("[" + tag + "] " + st.name + " が復帰！", COL.green)
+  centerAll("[" + tag + "]", st.name + " が復帰！", 2500, COL.green)
   soundAll("trumpetFlare", 0.6, 1)
 }
 
@@ -2745,8 +2956,7 @@ function resolveEliminations(ctx) {
         if (P[pid]) sayAll(P[pid].name + " は最後まで残ったため生存扱いになります", COL.green)
         continue
       }
-      const reason = ctx.pending[pid].reason
-      knockOut(ctx, pid, reason)
+      knockOut(ctx, pid, ctx.pending[pid].reason, ctx.pending[pid].rank)
     }
     ctx.pending = {}
     refreshBetShop()
@@ -2754,13 +2964,14 @@ function resolveEliminations(ctx) {
   checkRoundEnd()
 }
 
-function knockOut(ctx, pid, reason) {
+function knockOut(ctx, pid, reason, rank) {
   const i = M.alive.indexOf(pid)
   if (i < 0) return
   M.alive.splice(i, 1)
   const st = P[pid]
   const name = st ? st.name : "?"
   M.out.push({ pid, name, round: M.round })
+  M.roundEliminationOrder.push({ pid, name, at: nowMs(), rank: rank || 0, left: false })
   ctx.outNames.push(name)
   runHook(ctx.game, "onEliminate", ctx, pid, reason)
   sayAll("[脱落] " + name + (reason ? "  (" + reason + ")" : "") + "   残り " + M.alive.length + " 人", COL.red)
@@ -2776,8 +2987,7 @@ function checkRoundEnd() {
   if (!inRound() || !ctx || ctx.over) return
   const n = M.alive.length
   if (ctx.isFinal) {
-    if (n === 1) champion(M.alive[0])
-    else if (n === 0) abortMatch("生存者がいなくなったため試合を終了しました")
+    if (n <= 1) proceed()          // 1 人なら優勝 (相手の退出による不戦勝も同じ)
     return
   }
   if (ctx.cleared || n <= ctx.endAt) endRound()
@@ -2791,9 +3001,9 @@ function leaveStage(ctx) {
 
 function endRound() {
   const ctx = M.ctx
-  // タイプ A が使えず最終ラウンドで絞りきれなかった場合の保険
-  if (M.round >= M.maxRounds) {
-    while (M.alive.length > 2) knockOut(ctx, pickRandom(M.alive), "最終ラウンドの人数調整")
+  // 延長戦を上限まで行っても絞れない時だけの最後の保険
+  if (M.round >= M.maxRounds + CFG.maxOvertime) {
+    while (M.alive.length > 2) knockOut(ctx, pickRandom(M.alive), "延長戦の人数調整")
   }
   leaveStage(ctx)
   M.result = { name: ctx.game.name, outCount: ctx.outNames.length, outNames: ctx.outNames }
@@ -2805,9 +3015,7 @@ function endRound() {
     progressMission(pid, "round", 1)
     savePlayer(st, true)
   }
-  if (M.alive.length === 1) return champion(M.alive[0])
-  if (M.alive.length === 0) return abortMatch("生存者がいなくなったため試合を終了しました")
-  enterInter(false)
+  enterInter(false)     // この中の evaluateNextStep() で、優勝 / 最終戦 / 準決勝 / 延長戦 / 通常 に分かれる
 }
 
 // ---- 優勝 ----
@@ -2863,6 +3071,8 @@ function resetToLobby() {
   M.ctx = null
   M.alive = []
   M.out = []
+  M.step = null
+  M.roundEliminationOrder = []
   M.round = 0
   M.result = null
   M.winner = null
@@ -2898,7 +3108,7 @@ function updateHud(pid) {
     if (M.countdownEnd) L.push(txt("開始まで " + Math.max(0, Math.ceil((M.countdownEnd - nowMs()) / 1000)) + " 秒\n", COL.gold, 14, true))
   } else {
     const c = M.ctx
-    const title = c && inRound() ? (c.isFinal ? "最終戦  " : "第" + M.round + "ゲーム  ") + c.game.name
+    const title = c && inRound() ? (STEP_NAME[c.step] || "第" + M.round + "ゲーム") + "  " + c.game.name
       : M.phase === "WIN" ? "優勝者決定" : "インターバル"
     L.push(txt(title + "\n", COL.gold, 15, true))
     L.push(txt("ラウンド " + Math.min(M.round, M.maxRounds) + " / 最大 " + M.maxRounds + "\n", COL.white, 13))
@@ -2926,7 +3136,8 @@ function updateHud(pid) {
 // ======================================================================
 //  12. ゲーム本体
 //      タイプ A : 爆弾ゲーム / 横型アスレチックレース / ノックアウト / 自動生成迷路 / PvPサバイバル
-//      タイプ B : カラーダッシュ      最終戦 : 1対1 PvP
+//      タイプ B : だるまさんがころんだ / カラーダッシュ / ステルス〇×ゲーム / TNTラン / レーザー回避
+//      最終戦   : 1対1 PvP / 1対1 アスレチックレース
 // ======================================================================
 
 // ---- 共通の部品 ----
@@ -2975,7 +3186,7 @@ function goalIn(ctx, pid) {
   const list = ctx.data.goal
   list.push(pid)
   ctx.chat("[ゴール] " + ctx.name(pid) + "  (" + list.length + "/" + ctx.targetSurvivors + ")", COL.gold)
-  ctx.tell(pid, "GOAL", list.length + "位  生き残り確定", 3000, COL.gold, [64, 24])
+  ctx.tell(pid, "GOAL", ctx.isFinal ? "先にゴールした！" : list.length + "位  生き残り確定", 3000, COL.gold, [64, 24])
   ctx.setStatusOf(pid, "ゴール済み (" + list.length + "位)")
   sound(pid, "levelup", 0.7, 1)
 }
@@ -3089,7 +3300,7 @@ GAMES_TYPE_A.push({
 // ---- GAMES_TYPE_A (2) : 横型アスレチックレース ----
 const flatDist = (p, q) => Math.sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[2] - q[2]) * (p[2] - q[2]))
 
-GAMES_TYPE_A.push({
+const PARKOUR_RACE = {
   id: "parkour_race",
   name: "横型アスレチックレース",
   category: "A",
@@ -3147,7 +3358,8 @@ GAMES_TYPE_A.push({
 
   onEliminate(ctx, pid, reason) {},
   cleanup(ctx) {},
-})
+}
+GAMES_TYPE_A.push(PARKOUR_RACE)
 
 // ---- GAMES_TYPE_A (3) : ノックアウト ----
 const KNOCKBACK_STICK = [
@@ -3387,8 +3599,104 @@ GAMES_TYPE_A.push({
   cleanup(ctx) {},
 })
 
-// ---- GAMES_TYPE_B : カラーダッシュ ----
-// 指定された色以外の床が消える。最後のウェーブまで残った全員が突破。
+// ---- GAMES_TYPE_B (1) : だるまさんがころんだ ----
+const LIGHT = {
+  green: { text: "動け！（緑）", color: "#50e050", neon: "Lime Neon" },
+  red: { text: "止まれ！（赤）", color: "#ff3030", neon: "Red Neon" },
+}
+const between = (range) => range[0] + Math.random() * (range[1] - range[0])
+
+// コース奥の壁にある信号の範囲 (ブロック座標)
+function signalRect(a) {
+  const x = Math.floor(a.goal[0]) + 7
+  const y = Math.floor(a.goal[1])
+  const z = Math.floor(a.goal[2])
+  return [[x, y + 2, z - 3], [x, y + 5, z + 3]]
+}
+
+GAMES_TYPE_B.push({
+  id: "red_light_green_light",
+  name: "だるまさんがころんだ",
+  category: "B",
+  arena: "redLight",
+  timeLimitSec: 60,
+  rule: "緑で進め、赤で止まれ！ 60秒以内にゴールへ！",
+
+  init(ctx) {
+    const a = ctx.arena
+    ctx.data = { light: "", nextAt: 1000, checkAt: 0, still: null, goal: [] }   // 最初の 1 秒は START! を見せる
+    for (const pid of ctx.players()) ctx.spawn(pid, add3(a.start, jitter(a.startSpread[0]), 0, jitter(a.startSpread[1])), [1, 0, 0])
+  },
+
+  tick(ctx) {
+    const c = CFG.redLight
+    const d = ctx.data
+    const t = ctx.elapsed()
+    const line = Math.floor(ctx.arena.goal[0])
+    returnFallen(ctx)
+    const pos = {}
+    for (const pid of ctx.players()) pos[pid] = ctx.position(pid)
+
+    // 赤: 猶予のあとの位置を基準にして、そこから動いた距離を見る (ゴール済みの人は対象外)
+    if (d.light === "red" && t >= d.checkAt) {
+      if (!d.still) d.still = pos
+      for (const pid in pos) {
+        const p = pos[pid]
+        const q = d.still[pid]
+        if (!p || !q || d.goal.indexOf(pid) >= 0) continue
+        if (flatDist(p, q) >= c.moveLimit) ctx.eliminate(pid, "赤で動いた", p[0])
+      }
+    }
+    for (const pid of ctx.players()) {
+      if (!pos[pid] || pos[pid][0] < line || d.goal.indexOf(pid) >= 0) continue
+      d.goal.push(pid)
+      ctx.chat("[ゴール] " + ctx.name(pid), COL.gold)
+      ctx.tell(pid, "GOAL", "突破確定", 2500, COL.gold, [64, 24])
+      ctx.setStatusOf(pid, "ゴール済み")
+      sound(pid, "levelup", 0.7, 1)
+    }
+    const run = ctx.players()
+    d.goal = d.goal.filter((pid) => run.indexOf(pid) >= 0)
+    ctx.setStatus((d.light ? LIGHT[d.light].text + "  " : "") + "ゴール " + d.goal.length + " 人  残り " + secondsLeft(ctx) + " 秒")
+    if (d.goal.length === run.length) return ctx.finish()
+
+    // 奥の信号。コースが長く、スタート直後はまだ読み込まれていないことがあるので、読み込まれてから点ける
+    const [min, max] = signalRect(ctx.arena)
+    if (d.light && d.signal !== d.light && call("getBlock", min[0], min[1], min[2]) !== "Unloaded") {
+      d.signal = d.light
+      ctx.fill(min, max, LIGHT[d.light].neon)
+    }
+
+    if (t < d.nextAt) return
+    d.light = d.light === "green" ? "red" : "green"
+    const ms = Math.round(between(d.light === "green" ? c.greenSec : c.redSec) * 1000)
+    d.nextAt = t + ms
+    d.checkAt = t + c.graceMs
+    d.still = null
+    const look = LIGHT[d.light]
+    for (const pid in P) {
+      if ((P[pid].mode === "alive" || P[pid].zone === "deck") && d.goal.indexOf(pid) < 0) center(pid, look.text, "", ms, look.color, [76, 24])
+    }
+    ctx.sound(d.light === "green" ? "beep" : "reverseBeep", 0.7, d.light === "green" ? 1.4 : 1)
+  },
+
+  // ゴールしていない人は脱落。全員未ゴールなら、前に進んでいた上位 2 人が残る
+  onTimeout(ctx) {
+    for (const pid of ctx.players()) {
+      if (ctx.data.goal.indexOf(pid) < 0) ctx.eliminate(pid, "時間内にゴールできなかった", (ctx.position(pid) || ctx.arena.start)[0])
+    }
+    ctx.finish()
+  },
+
+  onEliminate(ctx, pid, reason) {},
+  cleanup(ctx) {
+    const [min, max] = signalRect(ctx.arena)
+    buildStage("redLight", [box(min, max, () => "Gray Neon")])
+  },
+})
+
+// ---- GAMES_TYPE_B (2) : カラーダッシュ ----
+// 指定された色以外の床が消える。全ラウンドを耐えた全員が突破。
 const DASH_COLORS = [
   { name: "赤", block: "Red Concrete", color: "#ff4040" },
   { name: "青", block: "Blue Concrete", color: "#5080ff" },
@@ -3397,7 +3705,7 @@ const DASH_COLORS = [
   { name: "紫", block: "Purple Concrete", color: "#c060ff" },
   { name: "白", block: "White Concrete", color: "#ffffff" },
 ]
-const DASH = { waves: 7, firstMs: 5000, lastMs: 2600, dropMs: 2600, safeFirst: 9, safeLast: 3 }
+const DASH = { safe: 0, layout: null }     // 今の床。safe = 次に指定する色、layout = タイルごとの色番号
 
 function dashBounds(a) {
   const size = a.tiles * a.tileSize
@@ -3407,13 +3715,14 @@ function dashBounds(a) {
   return { x0, z0, size, y: c[1] - 1 }
 }
 
-// タイルの色を決めて床を張る。safe 番の色は必ず safeCount 枚以上ある。
-function dashLayout(a, safe, safeCount) {
-  const total = a.tiles * a.tiles
+// 次に指定する色とタイルの色を決める。指定色は必ず safeCount 枚ある。
+function dashShuffle(a, round) {
+  const safe = Math.floor(Math.random() * DASH_COLORS.length)
   const others = DASH_COLORS.map((_, i) => i).filter((i) => i !== safe)
   const list = []
-  for (let i = 0; i < total; i++) list.push(i < safeCount ? safe : pickRandom(others))
-  return shuffled(list)
+  for (let i = 0; i < a.tiles * a.tiles; i++) list.push(i < CFG.colorDash.safeTiles[round] ? safe : pickRandom(others))
+  DASH.safe = safe
+  DASH.layout = shuffled(list)
 }
 
 function dashPaint(a, layout, blockOf) {
@@ -3426,14 +3735,15 @@ function dashPaint(a, layout, blockOf) {
   })
 }
 
-// ゲームの無い時の床。部屋の生成と、終了後の修復に使う。
-function dashFloor(a) {
+// colorAt(タイルの行, 列) で色番号を返す床
+function dashRegion(a, colorAt) {
   const b = dashBounds(a)
-  return [box([b.x0, b.y, b.z0], [b.x0 + b.size - 1, b.y, b.z0 + b.size - 1], (x, y, z) => {
-    const i = Math.floor((x - b.x0) / a.tileSize) + Math.floor((z - b.z0) / a.tileSize)
-    return DASH_COLORS[i % DASH_COLORS.length].block
-  })]
+  return [box([b.x0, b.y, b.z0], [b.x0 + b.size - 1, b.y, b.z0 + b.size - 1], (x, y, z) =>
+    DASH_COLORS[colorAt(Math.floor((x - b.x0) / a.tileSize), Math.floor((z - b.z0) / a.tileSize))].block)]
 }
+
+// ゲームの無い時の床。部屋の生成と、終了後の修復に使う。
+const dashFloor = (a) => dashRegion(a, (i, j) => (i + j) % DASH_COLORS.length)
 
 GAMES_TYPE_B.push({
   id: "color_dash",
@@ -3441,51 +3751,457 @@ GAMES_TYPE_B.push({
   category: "B",
   arena: "colorDash",
   timeLimitSec: 90,
-  rule: "指定された色の床へ走れ！ ほかの床は消える！",
+  rule: "指定された色の床に乗れ！ ほかの床は消える！",
+
+  // 開始時の床をランダムに塗る
+  prepare(arena) {
+    dashShuffle(arena, 0)
+    const layout = DASH.layout
+    buildStage("colorDash", dashRegion(arena, (i, j) => layout[i * arena.tiles + j]))
+  },
 
   init(ctx) {
-    ctx.data.wave = 0
-    ctx.data.step = "next"
-    ctx.data.at = 1000       // 最初の 1 秒は START! を見せる
+    ctx.data = { wave: 0, step: "next", at: 1000, safe: DASH.safe, layout: DASH.layout }   // 最初の 1 秒は START! を見せる
     spawnCircle(ctx, ctx.players(), ctx.arena.tiles * ctx.arena.tileSize * 0.25)
   },
 
   tick(ctx) {
+    const c = CFG.colorDash
     const d = ctx.data
     const t = ctx.elapsed()
     eliminateFallen(ctx)
     if (t < d.at) return
     if (d.step === "next") {
-      if (d.wave >= DASH.waves) {
-        ctx.finish()
-        return
+      if (d.wave >= c.limitSec.length) return ctx.finish()
+      if (d.wave > 0) {
+        dashShuffle(ctx.arena, d.wave)
+        d.safe = DASH.safe
+        d.layout = DASH.layout
+        dashPaint(ctx.arena, d.layout, (i) => DASH_COLORS[i].block)
       }
-      const f = d.wave / (DASH.waves - 1)
+      const sec = c.limitSec[d.wave]
       d.wave++
-      d.safe = Math.floor(Math.random() * DASH_COLORS.length)
-      d.layout = dashLayout(ctx.arena, d.safe, Math.round(DASH.safeFirst + (DASH.safeLast - DASH.safeFirst) * f))
-      dashPaint(ctx.arena, d.layout, (c) => DASH_COLORS[c].block)
-      const ms = Math.round(DASH.firstMs + (DASH.lastMs - DASH.firstMs) * f)
       const color = DASH_COLORS[d.safe]
-      ctx.announce("「" + color.name + "」の床へ", "ウェーブ " + d.wave + " / " + DASH.waves, ms, color.color)
-      ctx.setStatus("指定色: " + color.name + "  (" + d.wave + " / " + DASH.waves + ")")
+      ctx.announce(color.name + "に乗れ！", "ラウンド " + d.wave + " / " + c.limitSec.length + "   猶予 " + sec.toFixed(1) + " 秒", sec * 1000, color.color, [72, 24])
+      ctx.setStatus("指定色: " + color.name + "  (" + d.wave + " / " + c.limitSec.length + ")")
       for (const pid of ctx.players()) ctx.give(pid, [[0, color.block, 1]])
       ctx.sound("beep", 0.6, 1.3)
       d.step = "drop"
-      d.at = t + ms
+      d.at = t + sec * 1000
     } else {
-      dashPaint(ctx.arena, d.layout, (c) => (c === d.safe ? null : "Air"))
+      dashPaint(ctx.arena, d.layout, (i) => (i === d.safe ? null : "Air"))
       ctx.sound("cannonFire3", 0.4, 0.9)
       d.step = "next"
-      d.at = t + DASH.dropMs
+      d.at = t + c.dropSec * 1000
     }
   },
 
   onEliminate(ctx, pid, reason) {},
+  cleanup(ctx) { buildStage("colorDash", dashFloor(ctx.arena)) },
+})
 
-  // ゲーム中に消した床を元に戻す
+// ---- GAMES_TYPE_B (3) : ステルス〇×ゲーム ----
+// 固定問題。ans: true = 〇 / false = ×
+const OX_QUESTIONS = [
+  // Bloxd.io とブロックゲーム
+  { q: "Bloxd.io はブラウザで遊べるゲームである", ans: true },
+  { q: "Bloxd.io のワールドコードは JavaScript で書く", ans: true },
+  { q: "Bloxd.io は専用のゲーム機がないと遊べない", ans: false },
+  { q: "Bloxd.io ではほかのプレイヤーと一緒に遊べない", ans: false },
+  { q: "マイクラのクリーパーは近づくと爆発する", ans: true },
+  { q: "マイクラのクリーパーは日光を浴びると燃える", ans: false },
+  { q: "マイクラのゾンビは日光を浴びると燃える", ans: true },
+  { q: "マイクラのエンダーマンは水が苦手である", ans: true },
+  { q: "マイクラのエンダーマンは目を合わせても怒らない", ans: false },
+  { q: "マイクラのダイヤは木のツルハシで手に入る", ans: false },
+  { q: "マイクラの黒曜石は石のツルハシで手に入る", ans: false },
+  { q: "マイクラのネザーでベッドを使うと爆発する", ans: true },
+  { q: "マイクラのネザーではバケツの水を置ける", ans: false },
+  { q: "マイクラの村人はエメラルドで取引する", ans: true },
+  { q: "マイクラのオオカミは魚で手なずける", ans: false },
+  { q: "マイクラの TNT は火薬と砂で作る", ans: true },
+  { q: "マイクラのベッドは羊毛がなくても作れる", ans: false },
+  { q: "マイクラの砂ブロックは支えがないと落ちる", ans: true },
+  { q: "マイクラのエンダードラゴンはネザーにいる", ans: false },
+  // 科学と生き物
+  { q: "太陽は惑星である", ans: false },
+  { q: "月は自分で光を出している", ans: false },
+  { q: "太陽系で一番大きい惑星は木星である", ans: true },
+  { q: "火星は「赤い惑星」と呼ばれる", ans: true },
+  { q: "光は音より速い", ans: true },
+  { q: "音は真空の中でも伝わる", ans: false },
+  { q: "氷は水に浮く", ans: true },
+  { q: "ダイヤモンドは炭素でできている", ans: true },
+  { q: "磁石はアルミ缶にくっつく", ans: false },
+  { q: "鉄の元素記号は Fe である", ans: true },
+  { q: "金の元素記号は Ag である", ans: false },
+  { q: "クモは昆虫である", ans: false },
+  { q: "クジラは魚の仲間である", ans: false },
+  { q: "コウモリは鳥の仲間である", ans: false },
+  { q: "ペンギンは鳥の仲間である", ans: true },
+  { q: "タコには心臓が 3 つある", ans: true },
+  { q: "キリンの首の骨の数は人間と同じ 7 個である", ans: true },
+  { q: "陸上で一番足が速い動物はライオンである", ans: false },
+  { q: "昆虫の足は 8 本である", ans: false },
+  // 地理
+  { q: "日本の都道府県は全部で 47 ある", ans: true },
+  { q: "日本で一番高い山は富士山である", ans: true },
+  { q: "日本で一番大きい湖は琵琶湖である", ans: true },
+  { q: "日本で一番長い川は利根川である", ans: false },
+  { q: "日本で一番面積が小さい都道府県は大阪府である", ans: false },
+  { q: "沖縄県の県庁所在地は那覇市である", ans: true },
+  { q: "世界で一番面積が大きい国はロシアである", ans: true },
+  { q: "世界で一番広い海は大西洋である", ans: false },
+  { q: "オーストラリアの首都はシドニーである", ans: false },
+  { q: "カナダの首都はトロントである", ans: false },
+  { q: "アメリカの首都はニューヨークである", ans: false },
+  { q: "ブラジルで主に話されるのはポルトガル語である", ans: true },
+  { q: "エジプトはアフリカ大陸にある", ans: true },
+  { q: "南極は大陸である", ans: true },
+  // 一般常識と雑学
+  { q: "1 時間は 3600 秒である", ans: true },
+  { q: "うるう年は 1 年が 365 日である", ans: false },
+  { q: "1 ダースは 10 個である", ans: false },
+  { q: "1 キロメートルは 100 メートルである", ans: false },
+  { q: "三角形の内角の和は 360 度である", ans: false },
+  { q: "1 から 10 まで全部足すと 55 になる", ans: true },
+  { q: "アルファベットは全部で 26 文字である", ans: true },
+  { q: "サッカーは 1 チーム 11 人で試合をする", ans: true },
+  { q: "野球で守備につくのは 1 チーム 10 人である", ans: false },
+  { q: "オリンピックのマークの輪は 6 つである", ans: false },
+  { q: "チェス盤のマス目は 64 マスである", ans: true },
+  { q: "将棋では取った相手の駒を使える", ans: true },
+  { q: "干支には「ねこ」が入っている", ans: false },
+  { q: "豆腐の原料は小麦である", ans: false },
+  { q: "チーズは動物の乳から作られる", ans: true },
+  { q: "1 バイトは 8 ビットである", ans: true },
+  { q: "10 円玉には平等院鳳凰堂が描かれている", ans: true },
+  { q: "5 円玉には穴があいていない", ans: false },
+]
+
+const randInt = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1))
+
+// 計算問題。正解と惜しい不正解を 50% ずつ作る
+function calcQuestion() {
+  const type = pickRandom(["+", "-", "x"])
+  let a = type === "x" ? randInt(3, 12) : randInt(11, 79)
+  let b = type === "x" ? randInt(3, 9) : randInt(11, 79)
+  if (type === "-" && a < b) [a, b] = [b, a]
+  const real = type === "+" ? a + b : type === "-" ? a - b : a * b
+  const ans = Math.random() < 0.5
+  let shown = real
+  if (!ans) {
+    const near = type === "x" ? [a, -a, b, -b, 1, -1, 2, -2] : [1, -1, 2, -2, 10, -10]
+    shown = real + pickRandom(near.filter((v) => real + v >= 0))
+  }
+  return { q: a + " " + type + " " + b + " = " + shown, ans }
+}
+
+// 固定問題 70 問 + 計算問題 40 問 = 110 問の中から、重複なしで選ぶ
+function drawQuestions(count) {
+  const seen = {}
+  const calc = []
+  while (calc.length < CFG.ox.calcPool) {
+    const x = calcQuestion()
+    if (seen[x.q]) continue
+    seen[x.q] = true
+    calc.push(x)
+  }
+  return shuffled(OX_QUESTIONS.concat(calc)).slice(0, count)
+}
+
+// 床の範囲 { o: 〇側, x: ×側, aisle: 通路 }。それぞれ [最小の角, 最大の角, 床のブロック]
+function oxFloors(a) {
+  const c = floor3(a.center)
+  const y = c[1] - 1
+  const strip = (x0, x1, block) => [[c[0] + x0, y, c[2] - a.halfZ], [c[0] + x1, y, c[2] + a.halfZ], block]
+  return {
+    o: strip(-a.aisle - a.side, -a.aisle - 1, "Lime Concrete"),
+    x: strip(a.aisle + 1, a.aisle + a.side, "Red Concrete"),
+    aisle: strip(-a.aisle, a.aisle, "White Concrete"),
+  }
+}
+
+const oxFloorRegions = (a) => Object.values(oxFloors(a)).map((f) => box(f[0], f[1], () => f[2]))
+
+GAMES_TYPE_B.push({
+  id: "stealth_ox",
+  name: "ステルス〇×ゲーム",
+  category: "B",
+  arena: "ox",
+  timeLimitSec: 120,
+  rule: "全4問！ 回答中はほかの人が見えない。正しい床へ走れ！",
+
+  prepare(arena) { buildStage("ox", oxFloorRegions(arena)) },
+
+  init(ctx) {
+    ctx.data = { n: 0, step: "ask", at: 1000, shown: -1, wrong: [], quiz: drawQuestions(CFG.ox.questions) }
+    const c = ctx.arena.center
+    // 通路に 3 列で並べる
+    ctx.players().forEach((pid, i) => {
+      const row = Math.floor(i / 3) % 8
+      ctx.spawn(pid, [c[0] + (i % 3) - 1, c[1], c[2] - 7 + row * 2], [0, 0, 1])
+    })
+  },
+
+  tick(ctx) {
+    const c = CFG.ox
+    const d = ctx.data
+    const t = ctx.elapsed()
+    const floors = oxFloors(ctx.arena)
+    eliminateFallen(ctx)
+
+    if (d.step === "ask") {
+      if (t < d.at) return
+      // 前の問題で間違えた側に、落ちずに残っている人も脱落させる
+      for (const pid of d.wrong) ctx.eliminate(pid, "不正解")
+      d.wrong = []
+      if (d.n >= d.quiz.length) return ctx.finish()
+      for (const k in floors) ctx.fill(...floors[k])
+      d.n++
+      ctx.hidePlayers(true)
+      ctx.chat("[第" + d.n + "問] " + d.quiz[d.n - 1].q + "  〇か×か？", COL.gold)
+      ctx.sound("beep", 0.6, 1.2)
+      d.step = "answer"
+      d.at = t + c.answerSec * 1000
+      d.shown = -1
+    }
+    const quiz = d.quiz[d.n - 1]
+
+    if (d.step === "answer") {
+      const left = Math.ceil((d.at - t) / 1000)
+      if (left > 0) {
+        if (left === d.shown) return
+        d.shown = left
+        ctx.announce(quiz.q, "〇 = 緑の床    × = 赤の床    残り " + left + " 秒", 1200, left <= 3 ? COL.red : COL.white,
+          [clamp(Math.floor(820 / quiz.q.length), 22, 44), 24])
+        ctx.setStatus("第" + d.n + "問 / 全" + d.quiz.length + "問  残り " + left + " 秒")
+        if (left <= 3) ctx.sound("beep", 0.5, 1)
+        return
+      }
+      // 締切: 姿を見えるように戻し、不正解側の床と通路を消す
+      ctx.hidePlayers(false)
+      const good = quiz.ans ? "o" : "x"
+      for (const pid of ctx.players()) {
+        const p = ctx.position(pid)
+        const x = p ? Math.floor(p[0]) : 0
+        if (!p || x < floors[good][0][0] || x > floors[good][1][0]) d.wrong.push(pid)
+      }
+      ctx.fill(floors[quiz.ans ? "x" : "o"][0], floors[quiz.ans ? "x" : "o"][1], "Air")
+      ctx.fill(floors.aisle[0], floors.aisle[1], "Air")
+      ctx.announce("正解は " + (quiz.ans ? "〇" : "×"), quiz.q, c.revealSec * 1000 - 200, quiz.ans ? COL.green : COL.red, [84, 22])
+      ctx.chat("[正解] " + (quiz.ans ? "〇" : "×") + "   正解 " + (ctx.players().length - d.wrong.length) + " 人 / 不正解 " + d.wrong.length + " 人", COL.gold)
+      ctx.setStatus("第" + d.n + "問 / 全" + d.quiz.length + "問  正解発表")
+      ctx.sound("cannonFire3", 0.4, 0.9)
+      d.step = "ask"
+      d.at = t + c.revealSec * 1000
+    }
+  },
+
+  onEliminate(ctx, pid, reason) {},
   cleanup(ctx) {
-    if (ctx.data.layout) buildStage("colorDash", dashFloor(ctx.arena))
+    for (const pid in HIDDEN) revealPlayer(pid)      // 途中で終わっても必ず見える状態へ戻す
+    buildStage("ox", oxFloorRegions(ctx.arena))
+  },
+})
+
+// ---- GAMES_TYPE_B (4) : TNTラン ----
+const TNT_COLORS = ["Light Gray Concrete", "Cyan Concrete", "Purple Concrete", "Yellow Concrete"]
+
+function tntFloors(a) {
+  const c = floor3(a.center)
+  const list = []
+  for (let i = 0; i < a.layers; i++) {
+    const y = c[1] - 1 - i * a.layerGap
+    list.push(box([c[0] - a.half, y, c[2] - a.half], [c[0] + a.half, y, c[2] + a.half], () => TNT_COLORS[i % TNT_COLORS.length]))
+  }
+  return list
+}
+
+GAMES_TYPE_B.push({
+  id: "tnt_run",
+  name: "TNTラン",
+  category: "B",
+  arena: "tntRun",
+  timeLimitSec: 50,
+  rule: "踏んだ床は消える！ 走り続けて50秒耐えろ！",
+
+  prepare(arena) { buildStage("tntRun", tntFloors(arena)) },
+
+  init(ctx) {
+    ctx.data = { marked: {} }           // "x,y,z" -> { cell, at: 消える時刻 }
+    spawnCircle(ctx, ctx.players(), ctx.arena.half * 0.7)
+  },
+
+  tick(ctx) {
+    const a = ctx.arena
+    const d = ctx.data
+    const t = ctx.elapsed()
+    const c = floor3(a.center)
+    ctx.setStatus("残り時間 " + secondsLeft(ctx) + " 秒")
+    eliminateFallen(ctx)
+    if (t >= CFG.tntRun.startMs) {
+      const isFloor = (b) => Math.abs(b[0] - c[0]) <= a.half && Math.abs(b[2] - c[2]) <= a.half &&
+        (c[1] - 1 - b[1]) % a.layerGap === 0 && b[1] <= c[1] - 1 && b[1] > c[1] - 1 - a.layers * a.layerGap
+      for (const pid of ctx.players()) {
+        const p = ctx.position(pid)
+        const on = callOr([], "getBlockCoordinatesPlayerStandingOn", pid).map(floor3).filter(isFloor)
+        if (!p || !on.length) continue
+        // 体の中心の真下を優先する。縁に立っている時は、触れているブロックすべてが対象
+        const under = on.filter((b) => b[0] === Math.floor(p[0]) && b[2] === Math.floor(p[2]))
+        for (const cell of under.length ? under : on) {
+          const key = cell.join(",")
+          if (d.marked[key]) continue
+          d.marked[key] = { cell, at: t + CFG.tntRun.breakMs }
+          ctx.setCells([cell], "Red Concrete")        // 予告
+        }
+      }
+    }
+    for (const key in d.marked) {
+      if (t < d.marked[key].at) continue
+      ctx.setCells([d.marked[key].cell], "Air")
+      delete d.marked[key]
+    }
+  },
+
+  onEliminate(ctx, pid, reason) {},
+  cleanup(ctx) { buildStage("tntRun", tntFloors(ctx.arena)) },
+})
+
+// ---- GAMES_TYPE_B (5) : レーザー回避 ----
+// レーザーの形。[横位置の始まり, 終わり, 高さ] の一覧で、横位置は 0〜width-1
+const LASER_SHAPES = {
+  // 下段: 全幅で高さ 1。ジャンプで越える
+  low: (width) => [[0, width - 1, 1]],
+  // 中段: 高さ 3 の壁に、幅 4 の隙間が 3 か所
+  gap(width) {
+    const list = []
+    let from = 0
+    for (let i = 0; i < 3; i++) {
+      const part = Math.floor(width / 3)
+      const open = i * part + randInt(1, part - 5)
+      if (open > from) list.push([from, open - 1, 3])
+      from = open + 4
+    }
+    if (from < width) list.push([from, width - 1, 3])
+    return list
+  },
+  // 縦: 幅 3 の柱が等間隔に並ぶ。左右に避ける
+  column(width) {
+    const list = []
+    for (let u = randInt(0, 6); u < width; u += 7) list.push([u, Math.min(width - 1, u + 2), 3])
+    return list
+  },
+}
+
+// レーザー 1 本が今ある範囲 [最小の角, 最大の角] の一覧
+function laserRects(a, l) {
+  const c = floor3(a.center)
+  const half = a.half - 1
+  const side = l.axis === 0 ? 2 : 0
+  const plane = c[l.axis] + l.dir * (l.i - half)
+  return l.shape.map(([from, to, h]) => {
+    const min = [0, c[1], 0]
+    const max = [0, c[1] + h - 1, 0]
+    min[l.axis] = plane
+    max[l.axis] = plane
+    min[side] = c[side] - half + from
+    max[side] = c[side] - half + to
+    return [min, max]
+  })
+}
+
+// 体 (幅 0.6、高さ 1.8) がブロックの範囲に触れているか。固いブロックに押し付けられた時も当たるよう少し広げる
+function touchesRect(p, [min, max]) {
+  const m = 0.05
+  return p[0] + 0.3 + m > min[0] && p[0] - 0.3 - m < max[0] + 1 &&
+    p[2] + 0.3 + m > min[2] && p[2] - 0.3 - m < max[2] + 1 &&
+    p[1] + 1.8 > min[1] && p[1] - m < max[1] + 1
+}
+
+GAMES_TYPE_B.push({
+  id: "laser_dodge",
+  name: "レーザー回避",
+  category: "B",
+  arena: "laser",
+  timeLimitSec: 45,
+  rule: "赤い壁を避けろ！ 当たると" + CFG.laser.damage + "ダメージ、回復なし！",
+
+  init(ctx) {
+    ctx.data = { lasers: [], nextAt: 1500, hp: {}, hitAt: {}, healAt: 0 }
+    spawnCircle(ctx, ctx.players(), 7)
+    for (const pid of ctx.players()) {
+      ctx.data.hp[pid] = CFG.laser.hp
+      ctx.setOption(pid, "healthRegenAmount", 0)       // 自然回復なし (place() で自動的に戻る)
+      call("setHealth", pid, CFG.laser.hp)
+    }
+  },
+
+  tick(ctx) {
+    const c = CFG.laser
+    const d = ctx.data
+    const a = ctx.arena
+    const t = ctx.elapsed()
+    const width = a.half * 2 - 1
+    const f = clamp(t / (ctx.game.timeLimitSec * 1000), 0, 1)
+    const mix = (r) => r[0] + (r[1] - r[0]) * f         // 時間とともに速く、多くなる
+    returnFallen(ctx)
+    ctx.setStatus("残り時間 " + secondsLeft(ctx) + " 秒")
+
+    // 新しいレーザー。壁際に予告を出してから動き始める
+    if (t >= d.nextAt) {
+      d.nextAt = t + mix(c.everyMs)
+      d.lasers.push({
+        axis: pickRandom([0, 2]), dir: pickRandom([1, -1]), i: 0, speed: mix(c.speed), moveAt: t + c.warnMs, moving: false,
+        shape: LASER_SHAPES[pickRandom(Object.keys(LASER_SHAPES))](width), drawn: false,
+      })
+      ctx.sound("indicatorTick", 0.6, 1)
+    }
+    // 移動。古い位置を消してから、動いていないものも含めて描き直す (重なった所が欠けないように)
+    let dirty = false
+    for (const l of d.lasers) {
+      const i = Math.max(0, Math.floor(((t - l.moveAt) / 1000) * l.speed))
+      const moving = t >= l.moveAt
+      if (l.drawn && i === l.i && moving === l.moving) continue
+      if (l.drawn && i !== l.i) for (const r of laserRects(a, l)) ctx.fill(r[0], r[1], "Air")
+      l.i = i
+      l.moving = moving
+      l.drawn = true
+      dirty = true
+    }
+    d.lasers = d.lasers.filter((l) => l.i < width)
+    if (dirty) for (const l of d.lasers) for (const r of laserRects(a, l)) ctx.fill(r[0], r[1], l.moving ? c.block : c.warnBlock)
+
+    // 当たり判定。体力はここで管理し、表示用の体力もそろえる
+    const live = d.lasers.filter((l) => l.moving).map((l) => laserRects(a, l))
+    const sync = t >= d.healAt
+    if (sync) d.healAt = t + 1000
+    for (const pid of ctx.players()) {
+      const since = d.hitAt[pid] === undefined ? Infinity : t - d.hitAt[pid]
+      if (since >= 250) ctx.setOption(pid, "cameraTint", null)
+      const p = ctx.position(pid)
+      if (p && since >= c.invulnMs && live.some((rects) => rects.some((r) => touchesRect(p, r)))) {
+        d.hitAt[pid] = t
+        d.hp[pid] = Math.max(0, d.hp[pid] - c.damage)
+        if (d.hp[pid] <= 0) {
+          ctx.eliminate(pid, "レーザーに焼かれた")
+          continue
+        }
+        call("setHealth", pid, d.hp[pid])
+        ctx.setOption(pid, "cameraTint", [1, 0, 0, 0.45])   // 画面が赤く光る
+        ctx.tell(pid, "", "-" + c.damage + "   残り HP " + d.hp[pid], 700, COL.red, [34, 26])
+        sound(pid, "stunZap", 0.7, 1)
+      } else if (sync) call("setHealth", pid, d.hp[pid])
+      ctx.setStatusOf(pid, "HP " + d.hp[pid])
+    }
+  },
+
+  onEliminate(ctx, pid, reason) {},
+  // 残ったレーザーを消す
+  cleanup(ctx) {
+    const c = floor3(ctx.arena.center)
+    const h = ctx.arena.half - 1
+    clearStage("laser", [c[0] - h, c[1], c[2] - h], [c[0] + h, c[1] + 2, c[2] + h])
   },
 })
 
@@ -3517,6 +4233,15 @@ GAMES_FINAL.push({
   onEliminate(ctx, pid, reason) {},
 
   cleanup(ctx) {},
+})
+
+// ---- GAMES_FINAL : 1 対 1 アスレチックレース (部屋と進行は横型アスレチックレースと同じ) ----
+GAMES_FINAL.push({
+  ...PARKOUR_RACE,
+  id: "final_race",
+  name: "1対1 アスレチックレース",
+  category: "FINAL",
+  rule: "先にゴールした方が優勝！",
 })
 
 
@@ -3588,11 +4313,14 @@ function handleLeave(pid) {
   st.dirty = true
   savePlayer(st, true)
   leaveCombat(pid)
+  for (const q in HIDDEN) delete HIDDEN[q][pid]
+  delete HIDDEN[pid]
   delete P[pid]
   const i = M.alive.indexOf(pid)
   if (i >= 0 && M.phase !== "LOBBY" && M.phase !== "WIN") {
     M.alive.splice(i, 1)
     M.out.push({ pid, name: st.name, round: M.round })
+    M.roundEliminationOrder.push({ pid, name: st.name, at: nowMs(), rank: 0, left: true })
     sayAll("[退出] " + st.name + " が脱落扱いになりました   残り " + M.alive.length + " 人", COL.gray)
     const ctx = M.ctx
     if (inRound() && ctx) {
